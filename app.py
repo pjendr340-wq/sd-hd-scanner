@@ -514,6 +514,9 @@ if "scan_results" in st.session_state:
             for r in results
         ])
 
-        tab_data, tab_chart = st.tabs(["📂 Zone Data", "📈 Zone Chart"])
+        tab_data, tab_chart = st.tabs(["📂 Zone Data", "📈 Zone Chart"])with tab_chart:
+            if include_chart:
+                options = [
+                    f"{i+1}. {r['Symbol
 
                 
