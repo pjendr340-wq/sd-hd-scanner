@@ -384,11 +384,11 @@ def build_zone_chart(df, row_dict):
 
     if matches:
         center_idx = matches[0]
-        start_idx = max(0, center_idx - 35)
-        end_idx = min(len(plot_df), center_idx + 55)
+        start_idx = max(0, center_idx - 15)
+        end_idx = min(len(plot_df), center_idx + 25)
         win_df = plot_df.iloc[start_idx:end_idx].copy().reset_index(drop=True)
     else:
-        win_df = plot_df.tail(90).copy().reset_index(drop=True)
+        win_df = plot_df.tail(40).copy().reset_index(drop=True)
 
     x_labels = [str(t)[5:16] for t in win_df[time_col]]
 
@@ -430,14 +430,14 @@ def build_zone_chart(df, row_dict):
         line_dash="solid",
         line_color="#00e676",
         annotation_text=f"Entry: ₹ {entry_p}",
-        annotation_position="top left"
+        annotation_position="bottom right" if is_dem else "top right"
     )
     fig.add_hline(
         y=sl_p,
         line_dash="solid",
         line_color="#ff5252",
-        annotation_text=f"Stop Loss: ₹ {sl_p}",
-        annotation_position="bottom left"
+        annotation_text=f"SL: ₹ {sl_p}",
+        annotation_position="top right" if is_dem else "bottom right"
     )
     fig.add_hline(
         y=tgt_p,
@@ -460,7 +460,7 @@ def build_zone_chart(df, row_dict):
 
     fig.update_layout(
         title=dict(text=summary_line, font=dict(size=13)),
-        xaxis=dict(type="category", title="Time (Gap-free)", nticks=8, showgrid=False),
+        xaxis=dict(type="category", title="Time (Gap-free)", nticks=6, showgrid=False),
         yaxis=dict(title="Price", range=[p_min - pad, p_max + pad], fixedrange=False),
         xaxis_rangeslider_visible=False,
         template="plotly_dark",
