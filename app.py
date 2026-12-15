@@ -516,8 +516,29 @@ if "scan_results" in st.session_state:
 
         tab_data, tab_chart = st.tabs(["📂 Zone Data", "📈 Zone Chart"])
 
-        with tab_data:
-            st.dataframe(display_df, use_container_width=True)
+                with tab_chart:
+            if include_chart:
+                options = [
+                    f"{i+1}. {r['Symbol']} | {r['Interval']} | {r['Zone Type']} | {r['Zone Time']}"
+                    for i, r in enumerate(results)
+                ]
+                chosen_idx = st.selectbox(
+                    "Chart पाहण्यासाठी झोन निवडा:",
+                    range(len(options)),
+                    format_func=lambda idx: options[idx]
+                )
+                chosen_row = results[chosen_idx]
+                yf_sym = to_yf_ticker(chosen_row["Symbol"])
+                raw_c_df = fetch_interval_data(yf_sym, chosen_row["_iv_code"], days_used)
+                clean_c_df = prepare_df(raw_c_df)
+                if len(clean_c_df) > 10:
+                    st.plotly_chart(build_zone_chart(clean_c_df, chosen_row), use_container_width=True)
+                else:
+                    st.info("या झोनसाठी चार्ट डेटा उपलब्ध नाही.")
+            else:
+                st.info("'Include chart' हा पर्याय बंद आहे.")
+    else:
+        st.info("निवडलेल्या अटींनुसार सध्या कोणताही झोन आढळला नाही.")
 
         
     
