@@ -104,3 +104,165 @@ def candle_range(row) -> float:
 
 def candle_body(row) -> float:
   return abs(float(row["Close"]) - float(row["Open"]))
+def validate_sd_zone(
+    df: pd.DataFrame,
+    idx: int,
+    zone_type: str,
+    require_unmitigated: bool,
+    min_leg_out_mult: float,
+    max_base_range_ratio: float,
+):
+  if idx < 1 or idx >= len(df) - 1:
+    return None
+
+  leg_in = df.iloc[idx - 1]
+  base = df.iloc[idx]
+  leg_out = df.iloc[idx + 1]
+
+  r_in = candle_range(leg_in)
+  r_base = candle_range(base)
+  r_out = candle_range(leg_out)
+  b_base = candle_body(base)
+
+  if r_base >= r_in * max_base_range_ratio:
+    return None
+  if r_base >= r_out * max_base_range_ratio:
+    return None
+  if b_base > r_base * 0.75:
+    return None
+  if r_out < r_in * min_leg_out_mult:
+    return None
+
+  if zone_type == "Demand":
+    if not is_green(leg_out):
+      return None
+    if not (is_green(leg_in) or is_red(leg_in)):
+      return None
+    pattern = "RBR" if is_green(leg_in) else "DBR"
+    proximal = max(float(base["Open"]), float(base["Close"]), float(base["High"]))
+    distal = min(float(base["Low"]), float(leg_in["Low"]), float(leg_out["Low"]))
+    if proximal <= distal:
+      distal = float(base["Low"])
+      proximal = float(base["High"])
+    if proximal <= distal:
+      return None
+
+    future_df = df.iloc[idx + 2 :]
+    if not future_df.empty:
+      if float(future_df["Low"].min()) <= distal:
+        return None
+      if require_unmitigated and float(future_df["Low"].min()) <= proximal:
+        return None
+
+  elif zone_type == "Supply":
+    if not is_red(leg_out):
+      return None
+    if not (is_red(leg_in) or is_green(leg_in)):
+      return None
+    pattern = "DBD" if is_red(leg_in) else "RBD"
+    proximal = min(float(base["Open"]), float(base["Close"]), float(base["Low"]))
+    distal = max(
+        float(base["High"]), float(leg_in["High"]), float(leg_out["High"])
+    )
+    if distal <= proximal:
+      proximal = float(base["Low"])
+      distal = float(base["High"])
+    if distal <= proximal:
+      return None
+
+    future_df = df.iloc[idx + 2 :]
+    if not future_df.empty:
+      if float(future_df["High"].max()) >= distal:
+        return None
+      if require_unmitigated and float(future_df["High"].max()) >= proximal:
+        return None
+  else:
+    return None
+
+  zone_width = proximal - distal
+  if zone_width <= 0:
+    return None
+
+  cmp_price = float(df.iloc[-1]["Close"])
+  if zone_type == "Demand":
+    target = round(proximal + zone_width * 2.0, 2)
+    dist_pct = round(((cmp_price - proximal) / max(cmp_price, 1e-9)) * 100, 2)
+  else:
+    target = round(proximal - zone_width * 2.0, 2)
+    dist_pct = round(((proximal - cmp_price) / max(cmp_price, 1e-9)) * 100, 2)
+
+  ts = df.index[idx]
+  time_str = (
+      ts.strftime("%Y-%m-%d %H:%M")
+      if hasattr(ts, "strftime")
+      else str(ts)
+  )
+
+  return {
+      "Pattern": pattern,
+      "Zone Type": zone_type,
+      "Zone Time": time_str,
+      "CMP": round(cmp_price, 2),
+      "Proximal (Entry)": round(proximal, 2),
+      "Distal (SL)": round(distal, 2),
+      "Target (1:2)": target,
+      "Dist %": dist_pct,
+      "_zone_idx": idx,
+      "_proximal": proximal,
+      "_distal": distal,
+      "_target": target,
+  }
+
+
+def scan_symbol(
+    clean_df: pd.DataFrame,
+    raw_symbol: str,
+    interval_label: str,
+    interval_code: str,
+    lookback_candles: int,
+    scan_demand: bool,
+    scan_supply: bool,
+    require_unmitigated: bool,
+    min_leg_out_mult: float,
+    max_base_range_ratio: float,
+):
+  if clean_df.empty or len(clean_df) < 5:
+    return []
+
+  n = len(clean_df)
+  start_idx = max(1, n - int(lookback_candles) - 2)
+  end_idx = n - 2
+
+  rows = []
+  for idx in range(start_idx, end_idx + 1):
+    if scan_demand:
+      z = validate_sd_zone(
+          clean_df,
+          idx,
+          "Demand",
+          require_unmitigated,
+          min_leg_out_mult,
+          max_base_range_ratio,
+      )
+      if z:
+        z["Symbol"] = raw_symbol
+        z["Interval"] = interval_label
+        z["_iv_code"] = interval_code
+        rows.append(z)
+
+    if scan_supply:
+      z = validate_sd_zone(
+          clean_df,
+          idx,
+          "Supply",
+          require_unmitigated,
+          min_leg_out_mult,
+          max_base_range_ratio,
+      )
+      if z:
+        z["Symbol"] = raw_symbol
+        z["Interval"] = interval_label
+        z["_iv_code"] = interval_code
+        rows.append(z)
+
+  return rows
