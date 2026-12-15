@@ -515,7 +515,7 @@ if "scan_results" in st.session_state:
         ])
 
         tab_data, tab_chart = st.tabs(["📂 Zone Data", "📈 Zone Chart"])
-                with tab_chart:
+        with tab_chart:
             if include_chart:
                 options = [
                     f"{i+1}. {r['Symbol']} | {r['Interval']} | {r['Zone Type']} | {r['Zone Time']}"
