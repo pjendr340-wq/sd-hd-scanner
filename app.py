@@ -266,3 +266,123 @@ def scan_symbol(
         rows.append(z)
 
   return rows
+def build_zone_chart(df: pd.DataFrame, row_info: dict) -> go.Figure:
+  z_idx = int(row_info["_zone_idx"])
+  left = max(0, z_idx - 25)
+  right = min(len(df), z_idx + 35)
+  sub = df.iloc[left:right].copy()
+
+  x_labels = [
+      ts.strftime("%m-%d %H:%M") if hasattr(ts, "strftime") else str(ts)
+      for ts in sub.index
+  ]
+  rel_zone_pos = z_idx - left
+
+  fig = go.Figure()
+  fig.add_trace(
+      go.Candlestick(
+          x=x_labels,
+          open=sub["Open"],
+          high=sub["High"],
+          low=sub["Low"],
+          close=sub["Close"],
+          name=row_info["Symbol"],
+      )
+  )
+
+  prox = float(row_info["_proximal"])
+  dist = float(row_info["_distal"])
+  tgt = float(row_info["_target"])
+  is_dem = row_info["Zone Type"] == "Demand"
+
+  zone_color = (
+      "rgba(0, 200, 120, 0.22)" if is_dem else "rgba(235, 64, 52, 0.22)"
+  )
+  border_color = "#00b06b" if is_dem else "#e03e2f"
+
+  x_start = x_labels[max(0, rel_zone_pos - 1)]
+  x_end = x_labels[-1]
+
+  fig.add_shape(
+      type="rect",
+      x0=x_start,
+      x1=x_end,
+      y0=min(prox, dist),
+      y1=max(prox, dist),
+      fillcolor=zone_color,
+      line=dict(color=border_color, width=1.5),
+  )
+
+  fig.add_hline(
+      y=prox,
+      line_dash="dot",
+      line_color=border_color,
+      annotation_text=f"Proximal: {prox:.2f}",
+      annotation_position="top left",
+  )
+  fig.add_hline(
+      y=dist,
+      line_dash="dash",
+      line_color="#ff4b4b",
+      annotation_text=f"Distal: {dist:.2f}",
+      annotation_position="bottom left",
+  )
+  fig.add_hline(
+      y=tgt,
+      line_dash="solid",
+      line_color="#1f77b4",
+      annotation_text=f"Target: {tgt:.2f}",
+      annotation_position="top right",
+  )
+
+  fig.update_layout(
+      title=(
+          f"{row_info['Symbol']} ({row_info['Interval']}) - {row_info['Pattern']}"
+          f" {row_info['Zone Type']}"
+      ),
+      xaxis_title="Candle Time",
+      yaxis_title="Price",
+      xaxis_rangeslider_visible=False,
+      height=460,
+      margin=dict(l=10, r=10, t=45, b=10),
+  )
+  return fig
+
+
+with st.sidebar:
+  st.header("Scanner Settings")
+  group_name = st.selectbox("Stock Group", list(DEFAULT_GROUPS.keys()))
+  custom_symbols_text = st.text_area(
+      "Symbols (comma or newline separated)",
+      value=", ".join(DEFAULT_GROUPS[group_name]),
+      height=110,
+  )
+  selected_intervals = st.multiselect(
+      "Timeframes",
+      list(INTERVAL_MAP.keys()),
+      default=["60 Minutes (1h)"],
+  )
+  scan_demand = st.checkbox("Scan Demand Zones", value=True)
+  scan_supply = st.checkbox("Scan Supply Zones", value=True)
+  require_unmitigated = st.checkbox(
+      "Fresh / Unmitigated Zones Only", value=True
+  )
+  include_chart = st.checkbox("Include Zone Chart", value=True)
+  lookback_candles = st.number_input(
+      "Lookback Candles", min_value=50, max_value=3000, value=400, step=50
+  )
+  max_base_range_ratio = st.slider(
+      "Max Base Range vs Impulse",
+      min_value=0.20,
+      max_value=0.90,
+      value=0.65,
+      step=0.05,
+  )
+  min_leg_out_mult = st.slider(
+      "Min Leg-Out Multiplier vs Leg-In",
+      min_value=0.80,
+      max_value=3.00,
+      value=1.10,
+      step=0.05,
+  )
+  run_scan = st.button("Scan Now", type="primary", use_container_width=True)
