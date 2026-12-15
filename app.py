@@ -519,7 +519,5 @@ if "scan_results" in st.session_state:
         with tab_data:
             st.dataframe(display_df, use_container_width=True)
 
-        with tab_chart:
-            if include_chart:
-                options = [
+        
     
