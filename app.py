@@ -514,7 +514,14 @@ if "scan_results" in st.session_state:
             for r in results
         ])st.write("Debug count:", len(results))
 st.write(display_df)
+   **Commit changes** करा आणि ॲप रीलोड झाल्यावर `Zone Data` टॅब उघडून पाहा—तिथे आकडा आणि टेबल दिसते का ते सांगा.
 
+2. **झोन व्हॅलिडेशन आणि लेआउट नीट करण्यासाठी कोड पाठवा:**
+   `app.py` मधील **झोन शोधणारे फंक्शन (`scan_symbol`)** आणि **खालचा `if "scan_results" in st.session_state:` पासून शेवटपर्यंतचा भाग** यांचा स्क्रीनशॉट किंवा कोड इथे कॉपी-पेस्ट करा.
+
+हे दोन गोष्टी पाठवल्यावर मी तुम्हाला **एकदम तयार, व्यवस्थित इंडेंट केलेला आणि योग्य झोन व्हॅलिडेशन + चार्ट/डेटा लेआउट असलेला** कोड देतो, जेणेकरून तुम्हाला वारंवार लहान-सहान चुका दुरुस्त कराव्या लागणार नाहीत.
+
+`Zone Data` मध्ये `Debug count` काय दिसतंय, आणि वरील कोडचा भाग पाठवाल का?
         tab_data, tab_chart = st.tabs(["📂 Zone Data", "📈 Zone Chart"])
         with tab_chart:
             if include_chart:
