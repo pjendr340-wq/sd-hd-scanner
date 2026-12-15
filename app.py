@@ -512,7 +512,8 @@ if "scan_results" in st.session_state:
         display_df = pd.DataFrame([
             {k: v for k, v in r.items() if not k.startswith("_")}
             for r in results
-        ])
+        ])st.write("Debug count:", len(results))
+st.write(display_df)
 
         tab_data, tab_chart = st.tabs(["📂 Zone Data", "📈 Zone Chart"])
         with tab_chart:
