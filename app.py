@@ -386,3 +386,99 @@ with st.sidebar:
       step=0.05,
   )
   run_scan = st.button("Scan Now", type="primary", use_container_width=True)
+raw_symbols = [
+    s.strip()
+    for s in custom_symbols_text.replace("\n", ",").split(",")
+    if s.strip()
+]
+
+if run_scan:
+  if not raw_symbols:
+    st.warning("कृपया किमान एक स्टॉक सिंबल टाका.")
+  elif not selected_intervals:
+    st.warning("कृपया किमान एक टाइमफ्रेम निवडा.")
+  elif not (scan_demand or scan_supply):
+    st.warning("Demand किंवा Supply पैकी किमान एक पर्याय निवडा.")
+  else:
+    all_rows = []
+    total_tasks = len(raw_symbols) * len(selected_intervals)
+    step = 0
+    pbar = st.progress(0.0, text="Scanning...")
+    max_days_used = 30
+
+    for iv_label in selected_intervals:
+      iv_code, iv_days = INTERVAL_MAP[iv_label]
+      if iv_days > max_days_used:
+        max_days_used = iv_days
+
+      for raw_sym in raw_symbols:
+        yf_sym = to_yf_ticker(raw_sym)
+        raw_df = fetch_interval_data(yf_sym, iv_code, iv_days)
+        clean_df = prepare_df(raw_df)
+        found = scan_symbol(
+            clean_df=clean_df,
+            raw_symbol=raw_sym,
+            interval_label=iv_label,
+            interval_code=iv_code,
+            lookback_candles=int(lookback_candles),
+            scan_demand=scan_demand,
+            scan_supply=scan_supply,
+            require_unmitigated=require_unmitigated,
+            min_leg_out_mult=float(min_leg_out_mult),
+            max_base_range_ratio=float(max_base_range_ratio),
+        )
+        all_rows.extend(found)
+        step += 1
+        pbar.progress(
+            min(step / max(total_tasks, 1), 1.0),
+            text=f"Scanning {raw_sym} ({iv_label})...",
+        )
+
+    pbar.empty()
+    st.session_state["scan_results"] = all_rows
+    st.session_state["scan_days"] = max_days_used
+
+
+if "scan_results" in st.session_state:
+  results = st.session_state["scan_results"]
+  days_used = st.session_state.get("scan_days", 60)
+
+  if results:
+    st.success(f"Found {len(results)} valid zones.")
+    display_df = pd.DataFrame(
+        [{k: v for k, v in r.items() if not k.startswith("_")} for r in results]
+    )
+
+    tab_data, tab_chart = st.tabs(["📂 Zone Data", "📈 Zone Chart"])
+
+    with tab_data:
+      st.dataframe(display_df, use_container_width=True)
+
+    with tab_chart:
+      if include_chart:
+        options = [
+            f"{i+1}. {r['Symbol']} | {r['Interval']} | {r['Pattern']}"
+            f" {r['Zone Type']} | {r['Zone Time']}"
+            for i, r in enumerate(results)
+        ]
+        chosen_idx = st.selectbox(
+            "Select Zone for Chart",
+            range(len(options)),
+            format_func=lambda i: options[i],
+        )
+        chosen_row = results[chosen_idx]
+        yf_sym = to_yf_ticker(chosen_row["Symbol"])
+        raw_c_df = fetch_interval_data(
+            yf_sym, chosen_row["_iv_code"], days_used
+        )
+        clean_c_df = prepare_df(raw_c_df)
+        if len(clean_c_df) > 10:
+          st.plotly_chart(
+              build_zone_chart(clean_c_df, chosen_row), use_container_width=True
+          )
+        else:
+          st.info("या झोनसाठी पुरेसा चार्ट डेटा उपलब्ध नाही.")
+      else:
+        st.info("'Include Zone Chart' बंद आहे.")
+  else:
+    st.info("निवडलेल्या अटींनुसार सध्या कोणताही झोन आढळला नाही.")
