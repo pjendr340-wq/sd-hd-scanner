@@ -126,11 +126,7 @@ SYMBOLS_250 = (
     " NSE:TATACAP, NSE:AIIL, NSE:JSL, NSE:ESCORTS, NSE:LINDEINDIA"
     "Custom Symbol": (
         "NSE:NIFTY, NSE:BANKNIFTY, NSE:CNXFINANCE, NSE:RELIANCE, NSE:TCS"
-    ),
-    "Nifty 50": SYMBOLS_50,
-    "Nifty Next 50": SYMBOLS_NEXT_50,
-    "Nifty 100": SYMBOLS_100,
-    "250 Stocks List": SYMBOLS_250,
+    )
 
 
 
