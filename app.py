@@ -552,7 +552,6 @@ def scan_zones_for_df(
     return results
 
 
-# ---------------------------------------------------------
 # 7. चार्ट रेंडरर (White Theme)
 # ---------------------------------------------------------
 def render_zone_chart(zone_info: dict):
@@ -642,7 +641,7 @@ def render_zone_chart(zone_info: dict):
         showlegend=False
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width
 
 
 # ---------------------------------------------------------
