@@ -214,17 +214,7 @@ symbols_text = st.text_input(
     key="symbols_input_box"
 )
 
-if st.session_state.get("last_script_type") != script_type:
-    st.session_state["last_script_type"] = script_type
-    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
 
-if "symbols_input_box" not in st.session_state:
-    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
-
-symbols_text = st.text_input(
-    "You can edit these symbols if needed (comma-separated):",
-    key="symbols_input_box"
-)
 
 max_base_candles = st.number_input(
     "Select max_base_candles",
