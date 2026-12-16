@@ -115,15 +115,18 @@ def checkbox_group_with_select_all(label_list, key_prefix, default_selected=None
 # ---------------------------------------------------------
 # 3. UI Controls
 # ---------------------------------------------------------
-script_type = st.radio(
-    "Select Script Type",
-    list(PRESET_SYMBOLS.keys()),
-    horizontal=True
-)
+
+
+if st.session_state.get("last_script_type") != script_type:
+    st.session_state["last_script_type"] = script_type
+    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
+
+if "symbols_input_box" not in st.session_state:
+    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
 
 symbols_text = st.text_input(
     "You can edit these symbols if needed (comma-separated):",
-    value=PRESET_SYMBOLS[script_type]
+    key="symbols_input_box"
 )
 
 max_base_candles = st.number_input(
