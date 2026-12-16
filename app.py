@@ -532,3 +532,187 @@ def scan_zones_for_df(
                 "Type": "Demand" if is_demand else "Supply",
                 "Pattern": pattern,
                 "zoneStatus": z_status,
+                "BaseCount": b_count,
+                "Entry": round(proximal, 2),
+                "Stoploss": round(distal, 2),
+                "Target": round(target_price, 2),
+                "CMP": round(current_price, 2),
+                "Distance%": round(dist_pct, 2),
+                "baseStart": base_slice.index[0],
+                "legoutDate": str(leg_out.name),
+                "isWhiteArea": is_white_area,
+                "isWickInLegin": is_wick_in_legin,
+                "leginTrCheck": legin_tr_check,
+                "legoutTrCheck": legout_tr_check,
+                "isOneTwoFour": one_two_four_ok,
+                "isLegoutCovered": legout_covered,
+                "df_ref": df,
+            })
+
+    return results
+
+
+# ---------------------------------------------------------
+# 7. चार्ट रेंडरर (White Theme)
+# ---------------------------------------------------------
+def render_zone_chart(zone_info: dict):
+    df = zone_info["df_ref"]
+    base_pos = df.index.get_loc(zone_info["baseStart"])
+    start_slice = max(0, base_pos - 10)
+    plot_df = df.iloc[start_slice:].tail(80)
+
+    x_labels = plot_df.index.strftime("%Y-%m-%d %H:%M") if hasattr(plot_df.index, "strftime") else plot_df.index.astype(str)
+    base_start_str = (
+        zone_info["baseStart"].strftime("%Y-%m-%d %H:%M")
+        if hasattr(zone_info["baseStart"], "strftime")
+        else str(zone_info["baseStart"])
+    )
+
+    fig = go.Figure(data=[go.Candlestick(
+        x=x_labels,
+        open=plot_df["Open"],
+        high=plot_df["High"],
+        low=plot_df["Low"],
+        close=plot_df["Close"],
+        increasing_line_color="#00897b",
+        increasing_fillcolor="#26a69a",
+        decreasing_line_color="#d32f2f",
+        decreasing_fillcolor="#ef5350",
+        name=zone_info["Symbol"]
+    )])
+
+    is_demand = zone_info["Type"] == "Demand"
+    y0 = zone_info["Stoploss"] if is_demand else zone_info["Entry"]
+    y1 = zone_info["Entry"] if is_demand else zone_info["Stoploss"]
+    fill_col = "rgba(38, 166, 154, 0.22)" if is_demand else "rgba(239, 83, 80, 0.22)"
+    border_col = "#00897b" if is_demand else "#d32f2f"
+
+    fig.add_shape(
+        type="rect",
+        x0=base_start_str,
+        x1=x_labels[-1],
+        y0=y0,
+        y1=y1,
+        fillcolor=fill_col,
+        line=dict(color=border_col, width=1.2),
+        layer="below"
+    )
+
+    fig.add_shape(
+        type="line",
+        x0=base_start_str,
+        x1=x_labels[-1],
+        y0=zone_info["Target"],
+        y1=zone_info["Target"],
+        line=dict(color="#2e7d32" if is_demand else "#c62828", width=2, dash="dash")
+    )
+
+    header_text = (
+        f"<b>{zone_info['Symbol']} | {zone_info['Interval']} | zoneStatus: {zone_info['zoneStatus']}</b><br>"
+        f"BaseCount: {zone_info['BaseCount']} | legoutDate: {zone_info['legoutDate']} | "
+        f"isWhiteArea:{zone_info['isWhiteArea']} | is124:{zone_info['isOneTwoFour']}<br>"
+        f"isWickInLegin:{zone_info['isWickInLegin']} | leginTrCheck:{zone_info['leginTrCheck']} | "
+        f"legoutTrCheck:{zone_info['legoutTrCheck']} | isLegoutCovered:{zone_info['isLegoutCovered']}"
+    )
+
+    fig.add_annotation(
+        xref="paper",
+        yref="paper",
+        x=0.0,
+        y=1.18,
+        text=header_text,
+        showarrow=False,
+        align="left",
+        font=dict(color="#111111", size=12),
+        bgcolor="#f1f3f5",
+        bordercolor="#adb5bd",
+        borderwidth=1,
+        borderpad=6
+    )
+
+    fig.update_layout(
+        height=530,
+        template="plotly_white",
+        paper_bgcolor="#ffffff",
+        plot_bgcolor="#ffffff",
+        xaxis_rangeslider_visible=False,
+        xaxis=dict(type="category", showgrid=True, gridcolor="#eeeeee"),
+        yaxis=dict(title="Price", gridcolor="#eeeeee"),
+        margin=dict(l=10, r=10, t=100, b=20),
+        showlegend=False
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+
+# ---------------------------------------------------------
+# 8. Scan Execution
+# ---------------------------------------------------------
+if scan_clicked:
+    raw_symbols = [s.strip() for s in symbols_text.split(",") if s.strip()]
+    if not raw_symbols or not selected_intervals or not selected_statuses or not selected_zone_types:
+        st.warning("⚠️ कृपया किमान एक सिंबल, टाइम इंटरवल, झोन स्टेटस आणि झोन टाइप निवडा.")
+    else:
+        all_zones = []
+        fetch_errors = []
+        loaded_candles_info = []
+        progress = st.progress(0)
+        status_box = st.empty()
+        total_tasks = len(raw_symbols) * len(selected_intervals)
+        done = 0
+
+        for raw_sym in raw_symbols:
+            yf_sym = map_to_yf_symbol(raw_sym)
+            for tf in selected_intervals:
+                status_box.info(f"⏳ स्कॅन सुरू आहे: {raw_sym} ({yf_sym}) — {tf}...")
+                df_data, err_msg = fetch_ohlc(yf_sym, tf, scan_period_days)
+                if err_msg:
+                    fetch_errors.append(err_msg)
+                if not df_data.empty:
+                    loaded_candles_info.append(f"{raw_sym} [{tf}]: {len(df_data)} candles")
+                    found = scan_zones_for_df(
+                        df=df_data,
+                        display_symbol=raw_sym,
+                        interval_label=tf,
+                        max_bases=int(max_base_candles),
+                        base_max_body=base_ratio,
+                        legout_min_body=legout_ratio,
+                        dist_limit_pct=float(max_distance_pct),
+                        allowed_statuses=selected_statuses,
+                        allowed_types=selected_zone_types,
+                        validations=selected_validations,
+                        one_two_four_mult=float(one_two_four_mult),
+                    )
+                    all_zones.extend(found)
+                done += 1
+                progress.progress(min(done / total_tasks, 1.0))
+
+        progress.empty()
+        status_box.empty()
+
+        if loaded_candles_info:
+            st.caption("डेटा लोड झाला: " + " | ".join(loaded_candles_info[:12]))
+
+        if fetch_errors:
+            with st.expander("⚠️ काही सिंबल्सचा डेटा मिळण्यात आलेल्या अडचणी (Debug)", expanded=(len(all_zones) == 0)):
+                for e in fetch_errors[:15]:
+                    st.write("•", e)
+
+        if not all_zones:
+            st.info(
+                "ℹ️ स्कॅन पूर्ण झाले, परंतु निवडलेल्या फिल्टर्सनुसार कोणताही झोन सापडला नाही. "
+                "`Distance %` वाढवून, `Zone Statuses` मध्ये अधिक स्टेटस निवडून किंवा `Validation Types` कमी करून पुन्हा `Scan Now` दाबा."
+            )
+        else:
+            st.success(f"✅ एकूण {len(all_zones)} झोन्स सापडले!")
+            table_cols = [
+                "Symbol", "Interval", "Type", "Pattern", "zoneStatus",
+                "Entry", "Stoploss", "Target", "CMP", "Distance%",
+                "isWhiteArea", "isOneTwoFour", "leginTrCheck", "legoutTrCheck", "legoutDate"
+            ]
+            st.dataframe(pd.DataFrame(all_zones)[table_cols].iloc[::-1], use_container_width=True)
+
+            if include_chart:
+                st.subheader("📊 Scanned Zone Charts")
+                for z in reversed(all_zones[-20:]):
+                    render_zone_chart(z)
