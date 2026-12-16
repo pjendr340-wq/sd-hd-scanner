@@ -128,7 +128,7 @@ SYMBOLS_250 = (
 
 
 
-
+PRESET_SYMBOLS = {
     "Custom Symbol": (
         "NSE:NIFTY, NSE:BANKNIFTY, NSE:CNXFINANCE, NSE:RELIANCE, NSE:TCS"
     ),
@@ -137,7 +137,7 @@ SYMBOLS_250 = (
     "Nifty 100": SYMBOLS_100,
     "250 Stocks List": SYMBOLS_250,
 }
-} 
+
 
 INDEX_YF_MAP = {
     "NIFTY": "^NSEI",
