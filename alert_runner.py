@@ -17,8 +17,13 @@ SYMBOLS = [
 ]
 
 TIMEFRAMES = {
+    "3 Minutes": {"yf_interval": "1m", "resample_rule": "3min", "period": "7d"},
+    "5 Minutes": {"yf_interval": "5m", "resample_rule": None, "period": "15d"},
+    "10 Minutes": {"yf_interval": "5m", "resample_rule": "10min", "period": "15d"},
     "15 Minutes": {"yf_interval": "15m", "resample_rule": None, "period": "15d"},
+    "30 Minutes": {"yf_interval": "30m", "resample_rule": None, "period": "30d"},
     "60 Minutes": {"yf_interval": "1h", "resample_rule": None, "period": "60d"},
+    "120 Minutes": {"yf_interval": "1h", "resample_rule": "2h", "period": "90d"},
 }
 
 MAX_BASE_CANDLES = 2
