@@ -48,7 +48,7 @@ st.title("🏛️ Institutional Supply & Demand Zone Scanner")
 # ---------------------------------------------------------
 # 2. प्रीसेट सिंबल याद्या आणि टाइम फ्रेम्स (3m, 5m, 10m, 15m, 30m, 60m, 120m)
 # ---------------------------------------------------------
-{
+
     SYMBOLS_50 = (
     "NSE:SBIN, NSE:LT, NSE:RELIANCE, NSE:TCS, NSE:INFY, NSE:HDFCBANK,"
     " NSE:SUNPHARMA, NSE:ICICIBANK, NSE:AXISBANK, NSE:KOTAKBANK, NSE:ETERNAL,"
