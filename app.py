@@ -532,3 +532,220 @@ def scan_zones_for_df(
                 "Type": "Demand" if is_demand else "Supply",
                 "Pattern": pattern,
                 "zoneStatus": z_status,
+                "zoneStatus": z_status,
+                "BaseCount": b_count,
+                "Entry": round(proximal, 2),
+                "Stoploss": round(distal, 2),
+                "Target": round(target_price, 2),
+                "CMP": round(current_price, 2),
+                "Distance%": round(dist_pct, 2),
+                "baseStart": base_slice.index[0],
+                "baseEnd": base_slice.index[-1],
+                "legoutDate": str(leg_out.name),
+                "isWhiteArea": is_white_area,
+                "isWickInLegin": is_wick_in_legin,
+                "leginTrCheck": legin_tr_check,
+                "legoutTrCheck": legout_tr_check,
+                "isOneTwoFour": one_two_four_ok,
+                "isLegoutCovered": legout_covered,
+                "df_ref": df,
+            })
+
+    return results
+
+
+# ---------------------------------------------------------
+# 7. चार्ट रेंडरर (Tight Zoom + Exact Rectangle on Boring Candles)
+# ---------------------------------------------------------
+def render_zone_chart(zone_info: dict):
+    df = zone_info["df_ref"]
+    base_start_ts = zone_info["baseStart"]
+    base_end_ts = zone_info.get("baseEnd", zone_info["baseStart"])
+
+    base_start_pos = df.index.get_loc(base_start_ts)
+    base_end_pos = df.index.get_loc(base_end_ts)
+
+    start_slice = max(0, base_start_pos - 3)
+    end_slice = min(len(df), base_end_pos + 7)
+    plot_df = df.iloc[start_slice:end_slice].copy()
+
+    if plot_df.empty:
+        return
+
+    plot_df = plot_df.reset_index()
+    time_col = plot_df.columns[0]
+    fmt = "%d-%b %H:%M"
+    tick_labels = (
+        plot_df[time_col].dt.strftime(fmt)
+        if hasattr(plot_df[time_col], "dt")
+        else plot_df[time_col].astype(str)
+    )
+
+    rel_base_start = base_start_pos - start_slice
+    rel_base_end = base_end_pos - start_slice
+
+    x_vals = list(range(len(plot_df)))
+
+    fig = go.Figure(data=[go.Candlestick(
+        x=x_vals,
+        open=plot_df["Open"],
+        high=plot_df["High"],
+        low=plot_df["Low"],
+        close=plot_df["Close"],
+        increasing_line_color="#00897b",
+        increasing_fillcolor="#26a69a",
+        decreasing_line_color="#d32f2f",
+        decreasing_fillcolor="#ef5350",
+        name=zone_info["Symbol"]
+    )])
+
+    is_demand = zone_info["Type"] == "Demand"
+    y0 = zone_info["Stoploss"] if is_demand else zone_info["Entry"]
+    y1 = zone_info["Entry"] if is_demand else zone_info["Stoploss"]
+    fill_col = "rgba(38, 166, 154, 0.30)" if is_demand else "rgba(239, 83, 80, 0.30)"
+    border_col = "#004d40" if is_demand else "#b71c1c"
+
+    fig.add_shape(
+        type="rect",
+        x0=rel_base_start - 0.45,
+        x1=rel_base_end + 0.45,
+        y0=y0,
+        y1=y1,
+        fillcolor=fill_col,
+        line=dict(color=border_col, width=2.5),
+        layer="above"
+    )
+
+    fig.add_shape(
+        type="line",
+        x0=rel_base_start - 0.45,
+        x1=x_vals[-1],
+        y0=zone_info["Target"],
+        y1=zone_info["Target"],
+        line=dict(color="#1b5e20" if is_demand else "#b71c1c", width=2, dash="dash")
+    )
+
+    price_min = min(float(plot_df["Low"].min()), float(y0), float(zone_info["Target"]))
+    price_max = max(float(plot_df["High"].max()), float(y1), float(zone_info["Target"]))
+    pad = max((price_max - price_min) * 0.08, 0.5)
+
+    header_text = (
+        f"<b>{zone_info['Symbol']} | {zone_info['Interval']} | {zone_info['Pattern']} ({zone_info['Type']})</b><br>"
+        f"Status: {zone_info['zoneStatus']} | BaseCount: {zone_info['BaseCount']} | Legout: {zone_info['legoutDate']}<br>"
+        f"WhiteArea: {zone_info['isWhiteArea']} | 1-2-4: {zone_info['isOneTwoFour']} | WickInLegin: {zone_info['isWickInLegin']}<br>"
+        f"LeginTR: {zone_info['leginTrCheck']} | LegoutTR: {zone_info['legoutTrCheck']} | LegoutCovered: {zone_info['isLegoutCovered']}"
+    )
+
+    fig.add_annotation(
+        xref="paper",
+        yref="paper",
+        x=0.0,
+        y=1.22,
+        text=header_text,
+        showarrow=False,
+        align="left",
+        font=dict(color="#111111", size=11),
+        bgcolor="#f8f9fa",
+        bordercolor="#ced4da",
+        borderwidth=1,
+        borderpad=5
+    )
+
+    fig.update_layout(
+        height=640,
+        template="plotly_white",
+        paper_bgcolor="#ffffff",
+        plot_bgcolor="#ffffff",
+        xaxis_rangeslider_visible=False,
+        xaxis=dict(
+            tickmode="array",
+            tickvals=x_vals,
+            ticktext=tick_labels,
+            showgrid=True,
+            gridcolor="#eeeeee",
+            tickangle=-45
+        ),
+        yaxis=dict(
+            title="Price",
+            range=[price_min - pad, price_max + pad],
+            gridcolor="#eeeeee"
+        ),
+        margin=dict(l=5, r=5, t=130, b=20),
+        showlegend=False
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+
+# ---------------------------------------------------------
+# 8. Scan Execution
+# ---------------------------------------------------------
+if scan_clicked:
+    raw_symbols = [s.strip() for s in symbols_text.split(",") if s.strip()]
+    if not raw_symbols or not selected_intervals or not selected_statuses or not selected_zone_types:
+        st.warning("⚠️ कृपया किमान एक सिंबल, टाइम इंटरवल, झोन स्टेटस आणि झोन टाइप निवडा.")
+    else:
+        all_zones = []
+        fetch_errors = []
+        loaded_candles_info = []
+        progress = st.progress(0)
+        status_box = st.empty()
+        total_tasks = len(raw_symbols) * len(selected_intervals)
+        done = 0
+
+        for raw_sym in raw_symbols:
+            yf_sym = map_to_yf_symbol(raw_sym)
+            for tf in selected_intervals:
+                status_box.info(f"⏳ स्कॅन सुरू आहे: {raw_sym} ({yf_sym}) — {tf}...")
+                df_data, err_msg = fetch_ohlc(yf_sym, tf, scan_period_days)
+                if err_msg:
+                    fetch_errors.append(err_msg)
+                if not df_data.empty:
+                    loaded_candles_info.append(f"{raw_sym} [{tf}]: {len(df_data)} candles")
+                    found = scan_zones_for_df(
+                        df=df_data,
+                        display_symbol=raw_sym,
+                        interval_label=tf,
+                        max_bases=int(max_base_candles),
+                        exact_base=exact_base_only,
+                        base_tol=base_tol_ratio,
+                        imp_ratio=imp_ratio,
+                        dist_limit_pct=float(max_distance_pct),
+                        allowed_statuses=selected_statuses,
+                        allowed_types=selected_zone_types,
+                        validations=selected_validations,
+                        one_two_four_mult=float(one_two_four_mult),
+                    )
+                    all_zones.extend(found)
+                done += 1
+                progress.progress(min(done / total_tasks, 1.0))
+
+        progress.empty()
+        status_box.empty()
+
+        if loaded_candles_info:
+            st.caption("डेटा लोड झाला: " + " | ".join(loaded_candles_info[:12]))
+
+        if fetch_errors:
+            with st.expander("⚠️ काही सिंबल्सचा डेटा मिळण्यात आलेल्या अडचणी (Debug)", expanded=(len(all_zones) == 0)):
+                for e in fetch_errors[:15]:
+                    st.write("•", e)
+
+        if not all_zones:
+            st.info(
+                "ℹ️ स्कॅन पूर्ण झाले, परंतु निवडलेल्या फिल्टर्सनुसार कोणताही झोन सापडला नाही. "
+                "`Distance %` वाढवून, `Zone Statuses` मध्ये अधिक स्टेटस निवडून किंवा `Validation Types` कमी करून पुन्हा `Scan Now` दाबा."
+            )
+        else:
+            st.success(f"✅ एकूण {len(all_zones)} झोन्स सापडले!")
+            table_cols = [
+                "Symbol", "Interval", "Type", "Pattern", "zoneStatus", "BaseCount",
+                "Entry", "Stoploss", "Target", "CMP", "Distance%",
+                "isWhiteArea", "isOneTwoFour", "leginTrCheck", "legoutTrCheck", "legoutDate"
+            ]
+            st.dataframe(pd.DataFrame(all_zones)[table_cols].iloc[::-1], use_container_width=True)
+
+            if include_chart:
+                st.subheader("📊 Scanned Zone Charts")
+                for z in reversed(all_zones[-20:]):
+                    render_zone_chart(z)
