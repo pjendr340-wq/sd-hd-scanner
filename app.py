@@ -641,7 +641,7 @@ def render_zone_chart(zone_info: dict):
         showlegend=False
     )
 
-    st.plotly_chart(fig, use_container_width
+    st.plotly_chart(fig, use_container_width=True)
 
 
 # ---------------------------------------------------------
