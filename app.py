@@ -334,3 +334,116 @@ def scan_zones_for_df(
         seen.update([k1, k2])
         unique_results.append(item)
     return unique_results
+def build_zone_chart(df: pd.DataFrame, zone: dict) -> go.Figure:
+    leg_in_pos, out_pos = int(zone["leg_in_pos"]), int(zone["leg_out_pos"])
+    b_pos = int(zone["base_start_pos"])
+    start_idx = max(0, leg_in_pos - 1)
+    sub = df.iloc[start_idx : min(len(df) - 1, out_pos + 2) + 1]
+    if len(sub) < 3:
+        sub = df.tail(7)
+    labels = [f"{i+1}:{ts.strftime('%d %b %H:%M')}" for i, ts in enumerate(sub.index)]
+    b_idx = max(0, min(len(labels) - 1, b_pos - start_idx))
+    entry, distal = float(zone["Entry"]), float(zone["Distal"])
+    z_top, z_bot = max(entry, distal), min(entry, distal)
+    is_dem = zone["Type"] == "Demand"
+
+    fig = go.Figure(data=[go.Candlestick(
+        x=labels, open=sub["Open"], high=sub["High"], low=sub["Low"], close=sub["Close"],
+        increasing_line_color="#16a34a", increasing_fillcolor="#22c55e",
+        decreasing_line_color="#dc2626", decreasing_fillcolor="#ef4444", whiskerwidth=0.4,
+    )])
+    fig.add_shape(
+        type="rect", xref="x", yref="y",
+        x0=b_idx - 0.45, x1=b_idx + 0.45,
+        y0=z_bot, y1=z_top,
+        fillcolor=("rgba(34,197,94,0.25)" if is_dem else "rgba(239,68,68,0.25)"),
+        line=dict(color=("#15803d" if is_dem else "#b91c1c"), width=2.5),
+    )
+    y_min, y_max = min(float(sub["Low"].min()), z_bot), max(float(sub["High"].max()), z_top)
+    pad = max((y_max - y_min) * 0.08, (z_top - z_bot) * 0.8, 1e-6)
+    fig.update_xaxes(type="category", rangeslider_visible=False, showgrid=False, tickfont=dict(size=10))
+    fig.update_yaxes(range=[y_min - pad, y_max + pad], side="right", showgrid=True, gridcolor="rgba(0,0,0,0.08)")
+    fig.update_layout(
+        title=dict(text=f"{zone['Symbol']} · {zone['TF']} · {zone['Pattern']} (1B · Fresh)", font=dict(size=14, color="#111111"), x=0.02),
+        showlegend=False, template="plotly_white", height=380, margin=dict(l=8, r=58, t=42, b=34),
+    )
+    return fig
+
+
+if scan_submitted:
+    raw_symbols = list(dict.fromkeys([s.strip() for s in symbols_text.split(",") if s.strip()]))
+    if not raw_symbols or not selected_intervals or not selected_patterns:
+        st.warning("कृपया किमान एक Symbol, Interval आणि Pattern निवडा.")
+        st.stop()
+    all_zones, df_cache, scan_errors = [], {}, []
+    total = len(raw_symbols) * len(selected_intervals)
+    prog, done = st.progress(0), 0
+    for sym in raw_symbols:
+        yf_sym = map_to_yf_symbol(sym)
+        for tf in selected_intervals:
+            df_ohlc, err = fetch_ohlc(yf_sym, tf, scan_period_days)
+            if err:
+                scan_errors.append(err)
+            else:
+                df_cache[(sym, tf)] = df_ohlc
+                raw_found = scan_zones_for_df(
+                    df_ohlc, sym, tf, float(base_tol_ratio), float(leg_out_min_mult),
+                    float(max_distance_pct), bool(ignore_distance_filter),
+                    selected_zone_types, selected_patterns, active_validations, float(one_two_four_mult),
+                )
+                strict_fresh_1b = []
+                for z in raw_found:
+                    if z.get("Status") != "Fresh Zone":
+                        continue
+                    bp, lp, op = int(z["base_start_pos"]), int(z["leg_in_pos"]), int(z["leg_out_pos"])
+                    if bp - 1 != lp or op - bp != 1:
+                        continue
+                    b_rng = float(df_ohlc["High"].iloc[bp] - df_ohlc["Low"].iloc[bp])
+                    leg_rng = max(float(df_ohlc["High"].iloc[lp] - df_ohlc["Low"].iloc[lp]), 1e-9)
+                    if b_rng > leg_rng * min(float(base_tol_ratio), 0.50):
+                        continue
+                    if not is_strictly_fresh(df_ohlc, op, z["Type"] == "Demand", float(z["Entry"]), float(z["Distal"])):
+                        continue
+                    strict_fresh_1b.append(z)
+                all_zones.extend(strict_fresh_1b)
+            done += 1
+            prog.progress(min(done / max(total, 1), 1.0))
+    st.session_state["scan_rows"], st.session_state["scan_dfs"], st.session_state["scan_errors"] = all_zones, df_cache, scan_errors
+
+for e in st.session_state.get("scan_errors", [])[:50]:
+    st.warning(e)
+
+rows = [r for r in st.session_state.get("scan_rows", []) if r.get("Status") == "Fresh Zone"]
+dfs = st.session_state.get("scan_dfs", {})
+if only_strong_zones:
+    rows = [r for r in rows if r.get("Quality") == "Strong"]
+if sort_order == "Oldest first (Deepest history)":
+    rows = sorted(rows, key=lambda r: r.get("formed_ts", 0.0))
+elif sort_order == "Newest first":
+    rows = sorted(rows, key=lambda r: r.get("formed_ts", 0.0), reverse=True)
+else:
+    rows = sorted(rows, key=lambda r: (-r.get("Score", 0.0), r.get("formed_ts", 0.0)))
+
+st.caption(f"Showing {len(rows)} ONLY Fresh 1-Boring Zone(s) — {sort_order}")
+
+if rows:
+    rows4 = [
+        {
+            "Symbol": r.get("Symbol", ""), "Time": r.get("TF", ""),
+            "Pattern": str(r.get("Pattern", "")).replace("Demand ", "").replace("Supply ", "").strip("()"),
+            "Entry": r.get("Entry", ""),
+        }
+        for r in rows
+    ]
+    st.dataframe(pd.DataFrame(rows4), use_container_width=True, hide_index=True)
+
+    if include_chart:
+        st.divider()
+        st.subheader("📊 Stacked ONLY Fresh 1-Boring Zone Charts")
+        shown = rows if show_all_charts else rows[: int(max_charts_show)]
+        for idx, chosen in enumerate(shown, start=1):
+            df_c = dfs.get((chosen["Symbol"], chosen["TF"]))
+            if df_c is None or df_c.empty:
+                continue
+            st.markdown(f"**{idx}. {chosen['Symbol']}** | `{chosen['TF']}` | `{chosen['Pattern']}` | Entry `₹{chosen['Entry']}`")
+            st.plotly_chart(build_zone_chart(df_c, chosen), use_container_width=True, key=f"chart_{idx}_{chosen['formed_ts']}", config={"displayModeBar": False})
