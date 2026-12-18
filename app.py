@@ -530,8 +530,19 @@ else:
 
 st.caption(f"Showing {len(rows)} ONLY 1-Boring Fresh Zone(s) — {sort_order}")
 if rows:
-    hide_cols = {"leg_in_pos", "base_start_pos", "base_end_pos", "leg_out_pos", "formed_ts"}
-    st.dataframe(pd.DataFrame([{k: v for k, v in r.items() if k not in hide_cols} for r in rows]), use_container_width=True, hide_index=True)
+            compact_rows = [
+            {
+                "Symbol": r.get("Symbol", ""),
+                "Time": r.get("TF", ""),
+                "Pattern": str(r.get("Pattern", ""))
+                .replace("Demand ", "")
+                .replace("Supply ", "")
+                .strip("()"),
+                "Entry": r.get("Entry", ""),
+            }
+            for r in rows
+        ]
+        st.dataframe(pd.DataFrame(compact_rows), use_container_width=True, hide_index=True)
     if include_chart:
         st.divider()
         st.subheader("📊 Stacked 1-Boring Fresh Zone Charts (Till Last Oldest Zone)")
