@@ -711,4 +711,14 @@ elif all_results:
     st.dataframe(res_df, use_container_width=True)
     st.download_button("⬇️ Download CSV", data=res_df.to_csv(index=False).encode("utf-8"), file_name="fresh_supply_demand_zones.csv", mime="text/csv")
 
-    
+    if include_chart:
+        st.subheader("📈 Zone Chart Preview")
+        opts = [f"{r['Symbol']} | {r['Interval']} | {r['Type']} ({r['Dist %']}%)" for r in all_results]
+        idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i], key="chart_zone_idx")
+        fig = build_zone_chart(all_results[idx])
+        try:
+            st.plotly_chart(fig, width="stretch")
+        except TypeError:
+            st.plotly_chart(fig, use_container_width=True)
+
+
