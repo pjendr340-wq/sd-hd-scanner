@@ -770,8 +770,3 @@ if include_chart:
         idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i], key="chart_zone_idx")
         fig = build_zone_chart(all_results[idx])
         try:
-            st.plotly_chart(fig, width="stretch")
-        except TypeError:
-            st.plotly_chart(fig, use_container_width=True)
-
-    
