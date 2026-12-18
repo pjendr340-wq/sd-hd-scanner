@@ -315,3 +315,269 @@ def prepare_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df["TR"] = tr
     df["ATR"] = tr.rolling(14, min_periods=1).mean()
     return df
+# ---------------------------------------------------------
+# 5. कॅन्डलस्टिक व Validation नियम
+# ---------------------------------------------------------
+def is_bullish_impulse_candle(row: pd.Series, avg_range: float, imp_ratio: float, relaxed: bool = False) -> bool:
+    rng = float(row["Range"])
+    body = float(row["Close"] - row["Open"])
+    if rng <= 0 or body <= 0:
+        return False
+    eff_ratio = max(0.25, imp_ratio - 0.12) if relaxed else imp_ratio
+    eff_range = avg_range * 0.80 if relaxed else avg_range
+    return (body / rng) >= eff_ratio and rng >= eff_range
+
+
+def is_bearish_impulse_candle(row: pd.Series, avg_range: float, imp_ratio: float, relaxed: bool = False) -> bool:
+    rng = float(row["Range"])
+    body = float(row["Open"] - row["Close"])
+    if rng <= 0 or body <= 0:
+        return False
+    eff_ratio = max(0.25, imp_ratio - 0.12) if relaxed else imp_ratio
+    eff_range = avg_range * 0.80 if relaxed else avg_range
+    return (body / rng) >= eff_ratio and rng >= eff_range
+
+
+def validate_one_two_ka_four(is_demand: bool, leg_out: pd.Series, base_slice: pd.DataFrame, risk: float, mult_target: float = 3.0) -> bool:
+    base_unit = max(float(base_slice["Range"].mean()), risk, 1e-9)
+    legout_2x_ok = float(leg_out["Range"]) >= (1.5 * base_unit)
+    impulse_move = (float(leg_out["Close"]) - float(base_slice["High"].max())) if is_demand else (float(base_slice["Low"].min()) - float(leg_out["Close"]))
+    return bool(legout_2x_ok and impulse_move >= (mult_target * base_unit))
+
+
+def validate_white_area(is_demand: bool, leg_in: pd.Series, base_slice: pd.DataFrame, leg_out: pd.Series) -> bool:
+    clean_base = float(base_slice["Body"].sum()) <= (float(base_slice["Range"].sum()) * 0.70)
+    if is_demand:
+        return bool(float(leg_out["Close"]) > max(float(leg_in["High"]), float(base_slice["High"].max())) and clean_base)
+    return bool(float(leg_out["Close"]) < min(float(leg_in["Low"]), float(base_slice["Low"].min())) and clean_base)
+
+
+def validate_tr_gt_atr(leg_in: pd.Series, base_slice: pd.DataFrame, leg_out: pd.Series):
+    legin_tr_ok = bool(leg_in["TR"] > leg_in["ATR"])
+    legout_tr_ok = bool(leg_out["TR"] > leg_out["ATR"])
+    all_tr_ok = bool(legout_tr_ok and (legin_tr_ok or float(base_slice["TR"].max()) > float(base_slice["ATR"].max())))
+    return legin_tr_ok, legout_tr_ok, all_tr_ok
+
+
+# ---------------------------------------------------------
+# 6. सप्लाई / डिमांड झोन स्कॅनर (चारही पॅटर्न)
+# ---------------------------------------------------------
+def scan_zones_for_df(
+    df: pd.DataFrame, display_symbol: str, interval_label: str, max_bases: int,
+    base_tol: float, imp_ratio: float, dist_limit_pct: float, allowed_statuses: list,
+    allowed_types: list, allowed_patterns: list, validations: list,
+    one_two_four_mult: float, continuation_relax: bool = False,
+):
+    results = []
+    if len(df) < max_bases + 10:
+        return results
+
+    df = prepare_indicators(df)
+    current_price = float(df["Close"].iloc[-1])
+    if current_price <= 0:
+        return results
+
+    val_set, pat_set = set(validations), set(allowed_patterns)
+
+    for leg_in_idx in range(2, len(df) - 2):
+        leg_in = df.iloc[leg_in_idx]
+        leg_in_rng = float(leg_in["Range"])
+        if leg_in_rng <= 0:
+            continue
+
+        avg_rng = float(leg_in["Avg_Range_20"])
+        leg_in_bull = is_bullish_impulse_candle(leg_in, avg_rng, imp_ratio, relaxed=False)
+        leg_in_bear = is_bearish_impulse_candle(leg_in, avg_rng, imp_ratio, relaxed=False)
+        if not (leg_in_bull or leg_in_bear):
+            continue
+
+        behind_legin = df.iloc[leg_in_idx - 1]
+
+        for b_count in range(1, max_bases + 1):
+            base_start, base_end = leg_in_idx + 1, leg_in_idx + 1 + b_count
+            if base_end >= len(df):
+                continue
+
+            base_slice = df.iloc[base_start:base_end]
+            if len(base_slice) != b_count or (base_slice["Range"] > leg_in_rng * base_tol).any():
+                continue
+
+            leg_out = df.iloc[base_end]
+            leg_out_rng = float(leg_out["Range"])
+            if leg_out_rng <= 0:
+                continue
+
+            is_cont = (leg_in_bull and float(leg_out["Close"]) > float(leg_out["Open"])) or (
+                leg_in_bear and float(leg_out["Close"]) < float(leg_out["Open"])
+            )
+            relax_out = continuation_relax and is_cont
+            leg_out_bull = is_bullish_impulse_candle(leg_out, float(leg_out["Avg_Range_20"]), imp_ratio, relaxed=relax_out)
+            leg_out_bear = is_bearish_impulse_candle(leg_out, float(leg_out["Avg_Range_20"]), imp_ratio, relaxed=relax_out)
+
+            if leg_out_bull and "Scan Demand" in allowed_types:
+                zone_type, is_demand = ("Demand (RBR)" if leg_in_bull else "Demand (DBR)"), True
+            elif leg_out_bear and "Scan Supply" in allowed_types:
+                zone_type, is_demand = ("Supply (DBD)" if leg_in_bear else "Supply (RBD)"), False
+            else:
+                continue
+
+            if zone_type not in pat_set:
+                continue
+
+            base_high, base_low = float(base_slice["High"].max()), float(base_slice["Low"].min())
+            if is_demand:
+                zone_top = max(base_high, float(leg_in["Close"])) if leg_in_bull else base_high
+                zone_bottom = min(base_low, float(leg_in["Low"]))
+                entry_price = zone_top
+            else:
+                zone_bottom = min(base_low, float(leg_in["Close"])) if leg_in_bear else base_low
+                zone_top = max(base_high, float(leg_in["High"]))
+                entry_price = zone_bottom
+
+            risk = max(abs(zone_top - zone_bottom), leg_out_rng * 0.25, 1e-6)
+            dist_pct = abs(current_price - entry_price) / current_price * 100.0
+            if dist_pct > dist_limit_pct:
+                continue
+
+            after_slice = df.iloc[base_end + 1:]
+            legout_count = 1
+            for _, r in after_slice.iterrows():
+                ok_dir = is_bullish_impulse_candle(r, float(r["Avg_Range_20"]), imp_ratio) if is_demand else is_bearish_impulse_candle(r, float(r["Avg_Range_20"]), imp_ratio)
+                if ok_dir:
+                    legout_count += 1
+                else:
+                    break
+
+            if "Check Candle Behind Legin Covered" in val_set:
+                if is_demand and not (float(leg_in["High"]) >= float(behind_legin["High"])):
+                    continue
+                if (not is_demand) and not (float(leg_in["Low"]) <= float(behind_legin["Low"])):
+                    continue
+            if "Check White Area in Zone" in val_set and not validate_white_area(is_demand, leg_in, base_slice, leg_out):
+                continue
+            if "Check Legout formation" in val_set and legout_count < 1:
+                continue
+            if "Check wick in legin" in val_set:
+                up_w = float(leg_in["High"]) - max(float(leg_in["Open"]), float(leg_in["Close"]))
+                lo_w = min(float(leg_in["Open"]), float(leg_in["Close"])) - float(leg_in["Low"])
+                if max(up_w, lo_w) > float(leg_in["Body"]) * 0.6:
+                    continue
+            if "Include time validation" in val_set and b_count > max_bases:
+                continue
+            if "Include TR > ATR" in val_set and not validate_tr_gt_atr(leg_in, base_slice, leg_out)[2]:
+                continue
+            if "Include 1 legout only" in val_set and legout_count != 1:
+                continue
+            if "Include 3 legout only" in val_set and legout_count != 3:
+                continue
+            if "Include legout covered check" in val_set and not after_slice.empty:
+                if is_demand and float(after_slice["Low"].min()) < zone_bottom:
+                    continue
+                if (not is_demand) and float(after_slice["High"].max()) > zone_top:
+                    continue
+            if "Include one two ka four check" in val_set and not validate_one_two_ka_four(is_demand, leg_out, base_slice, risk, one_two_four_mult):
+                continue
+
+            if after_slice.empty:
+                status = "Fresh Zone"
+            elif is_demand:
+                if (after_slice["Low"] < zone_bottom).any():
+                    status = "Stoploss Zone"
+                elif (after_slice["Low"] <= zone_top).any():
+                    status = "Tested Zone"
+                elif (after_slice["High"] >= entry_price + 2.0 * risk).any():
+                    status = "Target Zone"
+                else:
+                    status = "Fresh Zone"
+            else:
+                if (after_slice["High"] > zone_top).any():
+                    status = "Stoploss Zone"
+                elif (after_slice["High"] >= zone_bottom).any():
+                    status = "Tested Zone"
+                elif (after_slice["Low"] <= entry_price - 2.0 * risk).any():
+                    status = "Target Zone"
+                else:
+                    status = "Fresh Zone"
+
+            if status not in allowed_statuses:
+                continue
+
+            results.append({
+                "Symbol": display_symbol, "Interval": interval_label, "Type": zone_type,
+                "Status": status, "Base Candles": b_count, "Legout Count": legout_count,
+                "CMP": round(current_price, 2), "Zone Top": round(zone_top, 2),
+                "Zone Bottom": round(zone_bottom, 2), "Entry": round(entry_price, 2),
+                "Dist %": round(dist_pct, 2), "Zone Time": str(df.index[leg_in_idx]),
+                "_df": df, "_zone_top": zone_top, "_zone_bottom": zone_bottom, "_is_demand": is_demand,
+            })
+    return results
+
+
+# ---------------------------------------------------------
+# 7. Plotly Chart व 8. Scan Execution
+# ---------------------------------------------------------
+def build_zone_chart(row: dict) -> go.Figure:
+    df = row["_df"].tail(120)
+    fig = go.Figure(data=[go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name=row["Symbol"])])
+    fill = "rgba(34, 197, 94, 0.22)" if row["_is_demand"] else "rgba(239, 68, 68, 0.22)"
+    line = "#16a34a" if row["_is_demand"] else "#dc2626"
+    fig.add_hrect(y0=row["_zone_bottom"], y1=row["_zone_top"], fillcolor=fill, line=dict(color=line, width=1.5), annotation_text=f"{row['Type']} ({row['Status']})", annotation_position="top left")
+    fig.update_layout(title=f"{row['Symbol']} — {row['Interval']} | {row['Type']} [{row['Status']}]", xaxis_rangeslider_visible=False, template="plotly_white", height=480)
+    return fig
+
+
+if scan_clicked:
+    raw_symbols = list(dict.fromkeys([s.strip() for s in symbols_text.split(",") if s.strip()]))
+    if not raw_symbols or not selected_intervals or not selected_patterns:
+        st.warning("कृपया किमान एक Symbol, Interval आणि Pattern निवडा.")
+        st.stop()
+
+    all_results, errors = [], []
+    total_tasks = len(raw_symbols) * len(selected_intervals)
+    progress = st.progress(0)
+    done = 0
+
+    for raw_sym in raw_symbols:
+        yf_sym = map_to_yf_symbol(raw_sym)
+        for tf_label in selected_intervals:
+            df_ohlc, err = fetch_ohlc(yf_sym, tf_label, scan_period_days)
+            if err:
+                errors.append(err)
+            else:
+                all_results.extend(scan_zones_for_df(
+                    df_ohlc, raw_sym, tf_label, int(max_base_candles), float(base_tol_ratio),
+                    float(imp_ratio), float(max_distance_pct), selected_statuses, selected_zone_types,
+                    selected_patterns, active_validations, float(one_two_four_mult), bool(continuation_imp_relax)
+                ))
+            done += 1
+            progress.progress(min(done / max(total_tasks, 1), 1.0))
+
+    if errors:
+        with st.expander(f"⚠️ Data Warnings ({len(errors)})", expanded=False):
+            for e in errors[:100]:
+                st.write(e)
+
+    if not all_results:
+        st.info("दिलेल्या फिल्टर्सनुसार कोणतेही Supply/Demand झोन आढळले नाहीत.")
+    else:
+        cols = ["Symbol", "Interval", "Type", "Status", "Base Candles", "Legout Count", "CMP", "Zone Top", "Zone Bottom", "Entry", "Dist %", "Zone Time"]
+        res_df = pd.DataFrame(all_results)[cols].sort_values("Dist %")
+        type_counts = res_df["Type"].value_counts().to_dict()
+        status_counts = res_df["Status"].value_counts().to_dict()
+        st.caption(f"Pattern Breakdown: {type_counts} | Status Breakdown: {status_counts}")
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Demand (DBR)", type_counts.get("Demand (DBR)", 0))
+        m2.metric("Demand (RBR)", type_counts.get("Demand (RBR)", 0))
+        m3.metric("Supply (RBD)", type_counts.get("Supply (RBD)", 0))
+        m4.metric("Supply (DBD)", type_counts.get("Supply (DBD)", 0))
+
+        st.success(f"{len(res_df)} झोन सापडले.")
+        st.dataframe(res_df, use_container_width=True)
+        st.download_button("⬇️ Download CSV", data=res_df.to_csv(index=False).encode("utf-8"), file_name="supply_demand_zones.csv", mime="text/csv")
+
+        if include_chart:
+            st.subheader("📈 Zone Chart Preview")
+            opts = [f"{r['Symbol']} | {r['Interval']} | {r['Type']} ({r['Dist %']}%)" for r in all_results]
+            idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i])
+            st.plotly_chart(build_zone_chart(all_results[idx]), use_container_width=True)
