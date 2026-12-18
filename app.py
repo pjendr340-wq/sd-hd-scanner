@@ -177,3 +177,332 @@ if quick_tr_atr and "Include TR > ATR" not in active_validations:
     active_validations.append("Include TR > ATR")
 if quick_124 and "Include one two ka four check" not in active_validations:
     active_validations.append("Include one two ka four check")
+def _clean_ohlc(raw_df: pd.DataFrame) -> pd.DataFrame:
+    if raw_df is None or raw_df.empty:
+        return pd.DataFrame()
+    df = raw_df.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    cols = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c in df.columns]
+    if not {"Open", "High", "Low", "Close"}.issubset(cols):
+        return pd.DataFrame()
+    df = df[cols].dropna()
+    if not isinstance(df.index, pd.DatetimeIndex):
+        df.index = pd.to_datetime(df.index)
+    return df
+
+
+@st.cache_data(ttl=300)
+def fetch_ohlc(yf_symbol: str, interval_label: str, days: int):
+    cfg = TIMEFRAME_CONFIG[interval_label]
+    eff_days = min(days, cfg["max_days"])
+    try:
+        raw = yf.download(yf_symbol, period=f"{eff_days}d", interval=cfg["yf_interval"], progress=False, auto_adjust=False, threads=False)
+        df = _clean_ohlc(raw)
+        if df.empty and cfg["fallback_interval"]:
+            raw_fb = yf.download(yf_symbol, period=f"{min(days, 59)}d", interval=cfg["fallback_interval"], progress=False, auto_adjust=False, threads=False)
+            df = _clean_ohlc(raw_fb)
+        if df.empty:
+            return pd.DataFrame(), f"{yf_symbol} ({interval_label}): डेटा मिळाला नाही"
+        if cfg["resample_rule"]:
+            agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last"}
+            if "Volume" in df.columns:
+                agg["Volume"] = "sum"
+            df = df.resample(cfg["resample_rule"]).agg(agg).dropna(subset=["Open", "High", "Low", "Close"])
+        return (df, None) if not df.empty else (pd.DataFrame(), f"{yf_symbol} ({interval_label}): Resample रिकामा")
+    except Exception as exc:
+        return pd.DataFrame(), f"{yf_symbol} ({interval_label}): {exc}"
+
+
+def prepare_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df["Range"] = (df["High"] - df["Low"]).clip(lower=1e-9)
+    df["Body"] = (df["Close"] - df["Open"]).abs()
+    df["BodyRatio"] = df["Body"] / df["Range"]
+    prev_close = df["Close"].shift(1)
+    tr = pd.concat([(df["High"] - df["Low"]), (df["High"] - prev_close).abs(), (df["Low"] - prev_close).abs()], axis=1).max(axis=1)
+    df["TR"] = tr
+    df["ATR"] = tr.rolling(14, min_periods=1).mean()
+    return df
+
+
+def is_strictly_fresh(df: pd.DataFrame, out_end: int, is_demand: bool, proximal: float, distal: float) -> bool:
+    if out_end + 1 >= len(df):
+        return True
+    future = df.iloc[out_end + 1 :]
+    if future.empty:
+        return True
+    zone_top = max(float(proximal), float(distal))
+    zone_bot = min(float(proximal), float(distal))
+    if is_demand:
+        return bool((future["Low"] > zone_top).all())
+    return bool((future["High"] < zone_bot).all())
+
+
+def _has_white_area_alignment(leg_in_row: pd.Series, base_slice: pd.DataFrame, is_demand: bool) -> bool:
+    base_hi = float(base_slice["High"].max())
+    base_lo = float(base_slice["Low"].min())
+    leg_hi = float(leg_in_row["High"])
+    leg_lo = float(leg_in_row["Low"])
+    if is_demand:
+        return leg_lo <= base_lo * 1.01 and base_hi <= leg_hi * 1.01
+    return leg_hi >= base_hi * 0.99 and base_lo >= leg_lo * 0.99
+
+
+def scan_zones_for_df(
+    df: pd.DataFrame, display_symbol: str, interval_label: str,
+    max_bases: int, base_tol: float, leg_out_min_mult: float,
+    dist_limit_pct: float, allowed_types: list, allowed_patterns: list,
+    validations: list, one_two_four_mult: float,
+):
+    results = []
+    if len(df) < max_bases + 10:
+        return results
+    df = prepare_indicators(df)
+    current_price = float(df["Close"].iloc[-1])
+    if current_price <= 0:
+        return results
+
+    val_set, pat_set = set(validations), set(allowed_patterns)
+    only_1_leg = "Include 1 legout only" in val_set
+    only_3_leg = "Include 3 legout only" in val_set
+    spans = [1] if only_1_leg and not only_3_leg else ([3] if only_3_leg and not only_1_leg else [1, 3])
+
+    for span in spans:
+        for i in range(2, len(df) - max_bases - span):
+            leg_in = df.iloc[i]
+            leg_in_rng = float(leg_in["Range"])
+            if leg_in_rng <= 0:
+                continue
+
+            avg_rng = float(df["Range"].iloc[max(0, i - 20) : i].mean() or leg_in_rng)
+            if leg_in_rng < avg_rng * 0.90:
+                continue
+
+            if "Check wick in legin" in val_set:
+                upper_wick = float(leg_in["High"]) - max(float(leg_in["Open"]), float(leg_in["Close"]))
+                lower_wick = min(float(leg_in["Open"]), float(leg_in["Close"])) - float(leg_in["Low"])
+                if max(upper_wick, lower_wick) > leg_in_rng * 0.55:
+                    continue
+
+            leg_in_bull = float(leg_in["Close"]) >= float(leg_in["Open"])
+            prev_candle = df.iloc[i - 1]
+            if "Check Candle Behind Legin Covered" in val_set:
+                if leg_in_bull and float(leg_in["Close"]) <= float(prev_candle["High"]):
+                    continue
+                if (not leg_in_bull) and float(leg_in["Close"]) >= float(prev_candle["Low"]):
+                    continue
+
+            for b_count in range(1, max_bases + 1):
+                b_start, b_end = i + 1, i + 1 + b_count
+                out_end = b_end + span - 1
+                if out_end >= len(df):
+                    continue
+
+                base_slice = df.iloc[b_start:b_end]
+                max_half_rng = leg_in_rng * min(float(base_tol), 0.50)
+                if (base_slice["Range"] > max_half_rng).any():
+                    continue
+
+                base_hi, base_lo = float(base_slice["High"].max()), float(base_slice["Low"].min())
+                base_span_rng = base_hi - base_lo
+                if base_span_rng > max_half_rng:
+                    continue
+
+                out_slice = df.iloc[b_end : out_end + 1]
+                out_hi, out_lo = float(out_slice["High"].max()), float(out_slice["Low"].min())
+                out_rng = out_hi - out_lo
+                if out_rng <= leg_in_rng or out_rng < leg_in_rng * max(leg_out_min_mult, 1.15):
+                    continue
+
+                if "Check Legout formation" in val_set and float(out_slice["BodyRatio"].max()) < 0.35:
+                    continue
+
+                out_open, out_close = float(out_slice["Open"].iloc[0]), float(out_slice["Close"].iloc[-1])
+                if "Include TR > ATR" in val_set and not (float(out_slice["TR"].max()) > float(out_slice["ATR"].max())):
+                    continue
+
+                if out_close > out_open and out_close >= base_hi:
+                    ztype = "Scan Demand"
+                    pattern = "Demand (RBR)" if leg_in_bull else "Demand (DBR)"
+                    proximal, distal, is_demand = base_hi, base_lo, True
+                    move_dist = out_close - base_hi
+                elif out_close < out_open and out_close <= base_lo:
+                    ztype = "Scan Supply"
+                    pattern = "Supply (DBD)" if not leg_in_bull else "Supply (RBD)"
+                    proximal, distal, is_demand = base_lo, base_hi, False
+                    move_dist = base_lo - out_close
+                else:
+                    continue
+
+                if "Check White Area in Zone" in val_set and not _has_white_area_alignment(leg_in, base_slice, is_demand):
+                    continue
+
+                zone_width = abs(proximal - distal)
+                if zone_width <= 0 or zone_width > max_half_rng:
+                    continue
+                if ztype not in allowed_types or pattern not in pat_set:
+                    continue
+                if not is_strictly_fresh(df, out_end, is_demand, proximal, distal):
+                    continue
+
+                if "Include legout covered check" in val_set:
+                    post_slice = df.iloc[out_end + 1 :]
+                    if not post_slice.empty:
+                        if is_demand and float(post_slice["Close"].min()) <= proximal:
+                            continue
+                        if (not is_demand) and float(post_slice["Close"].max()) >= proximal:
+                            continue
+
+                risk = max(zone_width, 1e-6)
+                rr_ratio = move_dist / risk
+                if rr_ratio < 1.5:
+                    continue
+                if "Include one two ka four check" in val_set and rr_ratio < one_two_four_mult:
+                    continue
+
+                dist_pct = abs(current_price - proximal) / current_price * 100.0
+                if dist_pct > dist_limit_pct:
+                    continue
+
+                leg_ratio = out_rng / leg_in_rng
+                zone_ratio = zone_width / leg_in_rng
+                base_hl_ratio = base_span_rng / leg_in_rng
+                in_strength = min(leg_in_rng / max(avg_rng, 1e-9), 2.0) * 15
+                out_strength = min(leg_ratio, 3.0) * 15
+                tight_bonus = (1.0 - zone_ratio) * 25
+                rr_bonus = min(rr_ratio, 5.0) * 5
+                score = round(in_strength + out_strength + tight_bonus + rr_bonus, 1)
+
+                is_strong = (score >= 70.0) or (leg_ratio >= 1.5 and rr_ratio >= 2.2 and zone_ratio <= 0.45)
+                quality = "Strong" if is_strong else "Good"
+
+                results.append({
+                    "Symbol": display_symbol, "TF": interval_label,
+                    "Type": "Demand" if is_demand else "Supply", "Pattern": pattern,
+                    "Quality": quality, "Score": score, "Status": "Fresh Zone", "Base": b_count,
+                    "BaseHL/In": round(base_hl_ratio, 2),
+                    "ZoneW/In": round(zone_ratio, 2),
+                    "LegOut/In": round(leg_ratio, 2),
+                    "R:R": round(rr_ratio, 2),
+                    "Entry": round(proximal, 2), "Distal": round(distal, 2),
+                    "Dist %": round(dist_pct, 2),
+                    "leg_in_pos": i,
+                    "base_start_pos": b_start,
+                    "base_end_pos": b_end - 1,
+                    "leg_out_pos": out_end,
+                    "formed_time": str(df.index[out_end]),
+                })
+    return results
+
+
+def build_zone_chart(df: pd.DataFrame, zone: dict) -> go.Figure:
+    leg_in_pos = int(zone["leg_in_pos"])
+    b_start = int(zone.get("base_start_pos", leg_in_pos + 1))
+    b_end = int(zone.get("base_end_pos", b_start))
+    out_pos = int(zone["leg_out_pos"])
+
+    start_idx = max(0, leg_in_pos - 1)
+    end_idx = min(len(df) - 1, out_pos + 2)
+    sub = df.iloc[start_idx : end_idx + 1]
+    if len(sub) < 3:
+        start_idx = max(0, leg_in_pos - 2)
+        end_idx = min(len(df) - 1, out_pos + 3)
+        sub = df.iloc[start_idx : end_idx + 1]
+
+    labels = [ts.strftime("%d %b %H:%M") for ts in sub.index]
+    x_in = labels[max(0, min(len(labels) - 1, leg_in_pos - start_idx))]
+    x_base_start = labels[max(0, min(len(labels) - 1, b_start - start_idx))]
+    x_base_end = labels[max(0, min(len(labels) - 1, b_end - start_idx))]
+    x_out = labels[max(0, min(len(labels) - 1, out_pos - start_idx))]
+    x_label = labels[-1]
+
+    is_demand = zone["Type"] == "Demand"
+    entry_color = "#15803d" if is_demand else "#b91c1c"
+    sl_color = "#111827"
+    fill = "rgba(22, 163, 74, 0.28)" if is_demand else "rgba(220, 38, 38, 0.28)"
+
+    entry_val = float(zone["Entry"])
+    distal_val = float(zone["Distal"])
+    zone_h = max(abs(entry_val - distal_val), 1e-6)
+
+    y_min = min(float(sub["Low"].min()), entry_val, distal_val)
+    y_max = max(float(sub["High"].max()), entry_val, distal_val)
+    pad = max((y_max - y_min) * 0.14, zone_h * 0.5, 1e-6)
+
+    fig = go.Figure(
+        data=[
+            go.Candlestick(
+                x=labels, open=sub["Open"], high=sub["High"], low=sub["Low"], close=sub["Close"],
+                increasing_line_width=2.5, decreasing_line_width=2.5, whiskerwidth=0.6, showlegend=False,
+            )
+        ]
+    )
+    fig.add_trace(go.Scatter(
+        x=[x_base_start, x_base_end, x_base_end, x_base_start, x_base_start],
+        y=[entry_val, entry_val, distal_val, distal_val, entry_val],
+        fill="toself", fillcolor=fill, line=dict(color=entry_color, width=2.0),
+        mode="lines", hoverinfo="skip", showlegend=False,
+    ))
+    fig.add_trace(go.Scatter(x=[x_base_start, x_label], y=[entry_val, entry_val], mode="lines", line=dict(color=entry_color, width=4.2, dash="solid"), showlegend=False))
+    fig.add_trace(go.Scatter(x=[x_base_start, x_label], y=[distal_val, distal_val], mode="lines", line=dict(color=sl_color, width=3.5, dash="dash"), showlegend=False))
+
+    # Leg-In, Base, Leg-Out लेबल्स
+    in_row = df.iloc[leg_in_pos]
+    out_row = df.iloc[out_pos]
+    fig.add_annotation(x=x_in, y=float(in_row["High"]), text="IN", yshift=14, showarrow=False, font=dict(size=10, color="#ffffff"), bgcolor="#2563eb", borderpad=2)
+    fig.add_annotation(x=x_base_start, y=distal_val, text="BASE", yshift=-16 if is_demand else 16, showarrow=False, font=dict(size=10, color="#ffffff"), bgcolor="#4b5563", borderpad=2)
+    fig.add_annotation(x=x_out, y=float(out_row["High"]) if is_demand else float(out_row["Low"]), text="OUT", yshift=14 if is_demand else -14, showarrow=False, font=dict(size=10, color="#ffffff"), bgcolor="#7c3aed", borderpad=2)
+
+    # ENTRY आणि SL बॅज ओव्हरलॅप होऊ नयेत म्हणून स्वतंत्र yshift
+    entry_yshift = 14 if is_demand else -14
+    sl_yshift = -14 if is_demand else 14
+    fig.add_annotation(x=x_label, y=entry_val, yshift=entry_yshift, text=f"ENTRY ₹{zone['Entry']}", xanchor="left", yanchor="middle", showarrow=False, font=dict(size=11, color="#ffffff"), bgcolor=entry_color, borderpad=3)
+    fig.add_annotation(x=x_label, y=distal_val, yshift=sl_yshift, text=f"SL ₹{zone['Distal']}", xanchor="left", yanchor="middle", showarrow=False, font=dict(size=11, color="#ffffff"), bgcolor=sl_color, borderpad=3)
+
+    fig.update_xaxes(type="category", rangeslider_visible=False, tickfont=dict(size=11))
+    fig.update_yaxes(side="right", range=[y_min - pad, y_max + pad], tickfont=dict(size=11))
+    fig.update_layout(
+        template="plotly_white",
+        height=420,
+        margin=dict(l=6, r=125, t=40, b=60),
+        title=dict(text=f"{zone['Symbol']} ({zone['TF']}) {zone['Pattern']} [{zone['Quality']}]", font=dict(size=13)),
+    )
+    return fig
+
+
+if scan_submitted:
+    raw_syms = [s.strip() for s in symbols_text.split(",") if s.strip()]
+    all_rows, errors = [], []
+    with st.spinner("Scanning Ravi R. Kumar Fresh zones..."):
+        for sym in raw_syms:
+            yf_sym = map_to_yf_symbol(sym)
+            for tf in selected_intervals:
+                df, err = fetch_ohlc(yf_sym, tf, int(scan_period_days))
+                if err:
+                    errors.append(err)
+                    continue
+                all_rows.extend(scan_zones_for_df(df, sym, tf, int(max_base_candles), float(base_tol_ratio), float(leg_out_min_mult), float(max_distance_pct), selected_zone_types, selected_patterns, active_validations, float(one_two_four_mult)))
+    st.session_state["scan_rows"] = [r for r in all_rows if r.get("Status") == "Fresh Zone"]
+    st.session_state["scan_errors"] = errors
+
+for e in st.session_state.get("scan_errors", [])[:5]:
+    st.warning(e)
+
+rows = [r for r in st.session_state.get("scan_rows", []) if r.get("Status") == "Fresh Zone"]
+if only_strong_zones:
+    rows = [r for r in rows if r.get("Quality") == "Strong"]
+rows = sorted(rows, key=lambda r: (-r.get("Score", 0.0), r.get("ZoneW/In", 1.0)))
+st.caption(f"Showing {len(rows)} ONLY Fresh Zone(s)")
+if rows:
+    hide_cols = {"leg_in_pos", "base_start_pos", "base_end_pos", "leg_out_pos"}
+    st.dataframe(pd.DataFrame([{k: v for k, v in r.items() if k not in hide_cols} for r in rows]), use_container_width=True, hide_index=True)
+    if include_chart:
+        st.divider()
+        st.subheader("📊 Stacked Fresh Zone Charts")
+        shown = rows[: int(max_charts_show)]
+        for idx, chosen in enumerate(shown, start=1):
+            st.markdown(f"**{idx}. {chosen['Symbol']}** | {chosen['TF']} | {chosen['Pattern']} | {chosen['Quality']} (Score {chosen['Score']}) | W:{chosen['ZoneW/In']}x | Entry ₹{chosen['Entry']} | SL ₹{chosen['Distal']}")
+            df_c, _ = fetch_ohlc(map_to_yf_symbol(chosen["Symbol"]), chosen["TF"], int(scan_period_days))
+            if not df_c.empty:
+                st.plotly_chart(build_zone_chart(df_c, chosen), use_container_width=True, config={"displayModeBar": False}, key=f"zone_chart_{idx}_{chosen['Symbol']}_{chosen['TF']}_{chosen['formed_time']}")
