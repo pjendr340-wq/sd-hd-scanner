@@ -1,0 +1,480 @@
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+import yfinance as yf
+
+# ---------------------------------------------------------
+# 1. पेज सेटअप आणि Clean White UI स्टायलिंग
+# ---------------------------------------------------------
+st.set_page_config(page_title="Supply & Demand Zone Scanner", layout="wide")
+
+st.markdown("""
+<style>
+    .stApp {
+        background-color: #ffffff;
+        color: #111111;
+    }
+    label, .stMarkdown, .stText, p, h1, h2, h3, span, div {
+        color: #111111;
+    }
+    div[data-testid="stExpander"] {
+        background-color: #f8f9fa;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+    }
+    div[data-testid="stExpander"] summary {
+        color: #111111 !important;
+        font-weight: 600;
+    }
+    div.stButton > button {
+        background-color: #1f6feb;
+        color: #ffffff !important;
+        border: 1px solid #1f6feb;
+        border-radius: 8px;
+        padding: 0.55rem 1.4rem;
+        font-weight: 700;
+    }
+    div.stButton > button:hover {
+        background-color: #1558c0;
+        border-color: #1558c0;
+        color: #ffffff !important;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+st.title("🏛️ Institutional Supply & Demand Zone Scanner")
+
+# ---------------------------------------------------------
+# 2. प्रीसेट सिंबल याद्या आणि टाइम फ्रेम्स
+# ---------------------------------------------------------
+SYMBOLS_50 = (
+    "NSE:SBIN, NSE:LT, NSE:RELIANCE, NSE:TCS, NSE:INFY, NSE:HDFCBANK,"
+    " NSE:SUNPHARMA, NSE:ICICIBANK, NSE:AXISBANK, NSE:KOTAKBANK, NSE:ETERNAL,"
+    " NSE:BSE, NSE:SHRIRAMFIN, NSE:HINDALCO, NSE:HCLTECH, NSE:TATASTEEL,"
+    " NSE:BHARTIARTL, NSE:BAJFINANCE, NSE:MARUTI, NSE:M&M, NSE:BAJAJ-AUTO,"
+    " NSE:TRENT, NSE:APOLLOHOSP, NSE:TECHM, NSE:JSWSTEEL, NSE:MAXHEALTH,"
+    " NSE:ADANIENT, NSE:EICHERMOT, NSE:BEL, NSE:INDIGO, NSE:ITC, NSE:NESTLEIND,"
+    " NSE:TITAN, NSE:COALINDIA, NSE:CIPLA, NSE:ULTRACEMCO, NSE:JIOFIN,"
+    " NSE:NTPC, NSE:TMPV, NSE:ADANIPORTS, NSE:HINDUNILVR, NSE:POWERGRID,"
+    " NSE:HDFCLIFE, NSE:BAJAJFINSV, NSE:ONGC, NSE:GRASIM, NSE:ASIANPAINT,"
+    " NSE:DRREDDY, NSE:SBILIFE, NSE:TATACONSUM"
+)
+
+SYMBOLS_NEXT_50 = (
+    "NSE:DIVISLAB, NSE:TVSMOTOR, NSE:MOTHERSON, NSE:UNIONBANK, NSE:VAML,"
+    " NSE:PNB, NSE:VEDL, NSE:CANBK, NSE:POWERINDIA, NSE:SIEMENS,"
+    " NSE:TORNTPHARM, NSE:BANKBARODA, NSE:ADANIPOWER, NSE:SOLARINDS,"
+    " NSE:ENRIN, NSE:IDEA, NSE:HAL, NSE:BOSCHLTD, NSE:HDFCAMC, NSE:MUTHOOTFIN,"
+    " NSE:GAIL, NSE:WIPRO, NSE:ABB, NSE:HYUNDAI, NSE:CGPOWER, NSE:IOC, NSE:VBL,"
+    " NSE:ADANIGREEN, NSE:GODREJCP, NSE:CHOLAFIN, NSE:POLYCAB, NSE:LTM,"
+    " NSE:TMCV, NSE:DLF, NSE:TATAPOWER, NSE:HINDZINC, NSE:AMBUJACEM,"
+    " NSE:ADANIENSOL, NSE:PFC, NSE:PIDILITIND, NSE:CUMMINSIND, NSE:BRITANNIA,"
+    " NSE:ZYDUSLIFE, NSE:BPCL, NSE:MAZDOCK, NSE:DMART, NSE:JINDALSTEL,"
+    " NSE:IRFC, NSE:BAJAJHLDNG, NSE:TATACAP"
+)
+
+SYMBOLS_100 = SYMBOLS_50 + ", " + SYMBOLS_NEXT_50
+
+PRESET_SYMBOLS = {
+    "Custom Symbol": "NSE:NIFTY, NSE:BANKNIFTY, NSE:CNXFINANCE, NSE:RELIANCE, NSE:TCS",
+    "Nifty 50": SYMBOLS_50,
+    "Nifty Next 50": SYMBOLS_NEXT_50,
+    "Nifty 100": SYMBOLS_100,
+}
+
+INDEX_YF_MAP = {
+    "NIFTY": "^NSEI",
+    "NIFTY50": "^NSEI",
+    "BANKNIFTY": "^NSEBANK",
+    "CNXFINANCE": "NIFTY_FIN_SERVICE.NS",
+    "FINNIFTY": "NIFTY_FIN_SERVICE.NS",
+    "MIDCPNIFTY": "^NSEMDCP50",
+}
+
+TIMEFRAME_CONFIG = {
+    "3 Minutes": {"yf_interval": "1m", "resample_rule": "3min", "max_days": 7, "fallback_interval": "5m"},
+    "5 Minutes": {"yf_interval": "5m", "resample_rule": None, "max_days": 59, "fallback_interval": None},
+    "10 Minutes": {"yf_interval": "5m", "resample_rule": "10min", "max_days": 59, "fallback_interval": None},
+    "15 Minutes": {"yf_interval": "15m", "resample_rule": None, "max_days": 59, "fallback_interval": None},
+    "30 Minutes": {"yf_interval": "30m", "resample_rule": None, "max_days": 59, "fallback_interval": None},
+    "60 Minutes": {"yf_interval": "1h", "resample_rule": None, "max_days": 729, "fallback_interval": None},
+    "120 Minutes": {"yf_interval": "1h", "resample_rule": "2h", "max_days": 729, "fallback_interval": None},
+}
+
+ALL_PATTERNS = ["Demand (DBR)", "Demand (RBR)", "Supply (RBD)", "Supply (DBD)"]
+
+VALIDATION_OPTIONS = [
+    "Check Candle Behind Legin Covered",
+    "Check White Area in Zone",
+    "Check Legout formation",
+    "Check wick in legin",
+    "Include time validation",
+    "Include TR > ATR",
+    "Include 1 legout only",
+    "Include 3 legout only",
+    "Include legout covered check",
+    "Include one two ka four check",
+]
+
+
+def map_to_yf_symbol(raw_sym: str) -> str:
+    clean = raw_sym.strip().upper()
+    if ":" in clean:
+        _, clean = clean.split(":", 1)
+    if clean in INDEX_YF_MAP:
+        return INDEX_YF_MAP[clean]
+    if clean.endswith(".NS") or clean.endswith(".BO") or clean.startswith("^") or "-" in clean:
+        return clean
+    return f"{clean}.NS"
+
+
+def checkbox_group_with_select_all(label_list, key_prefix, default_selected=None):
+    if default_selected is None:
+        default_selected = []
+    select_all_key = f"{key_prefix}_all"
+    if select_all_key not in st.session_state:
+        st.session_state[select_all_key] = False
+
+    def toggle_all():
+        val = st.session_state[select_all_key]
+        for item in label_list:
+            st.session_state[f"{key_prefix}_{item}"] = val
+
+    st.checkbox("Select All", key=select_all_key, on_change=toggle_all)
+    selected = []
+    for item in label_list:
+        item_key = f"{key_prefix}_{item}"
+        if item_key not in st.session_state:
+            st.session_state[item_key] = item in default_selected
+        if st.checkbox(item, key=item_key):
+            selected.append(item)
+    return selected
+
+
+# ---------------------------------------------------------
+# 3. UI Controls
+# ---------------------------------------------------------
+script_type = st.radio("Select Script Type", list(PRESET_SYMBOLS.keys()), horizontal=True)
+
+if st.session_state.get("last_script_type") != script_type:
+    st.session_state["last_script_type"] = script_type
+    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
+
+if "symbols_input_box" not in st.session_state:
+    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
+
+symbols_text = st.text_input("You can edit these symbols if needed (comma-separated):", key="symbols_input_box")
+max_base_candles = st.number_input("Select max_base_candles", min_value=1, max_value=6, value=3, step=1)
+max_distance_pct = st.number_input("Current price to zone entry price distance in %", min_value=0.1, max_value=100.0, value=15.0, step=0.5)
+
+with st.expander("Select Time Intervals", expanded=True):
+    selected_intervals = checkbox_group_with_select_all(list(TIMEFRAME_CONFIG.keys()), "tf", ["15 Minutes", "60 Minutes"])
+
+with st.expander("Select Zone Statuses", expanded=False):
+    selected_statuses = checkbox_group_with_select_all(
+        ["Fresh Zone", "Target Zone", "Stoploss Zone", "Tested Zone"],
+        "status",
+        ["Fresh Zone"],
+    )
+
+with st.expander("Select Zone Types & Patterns (DBR, RBR, RBD, DBD)", expanded=False):
+    selected_zone_types = checkbox_group_with_select_all(["Scan Demand", "Scan Supply"], "ztype", ["Scan Demand", "Scan Supply"])
+    selected_patterns = checkbox_group_with_select_all(ALL_PATTERNS, "pat", ALL_PATTERNS)
+
+with st.expander("Select Validation Types", expanded=False):
+    selected_validations = checkbox_group_with_select_all(VALIDATION_OPTIONS, "val", [])
+
+st.markdown("**Quick Rule Checkboxes:**")
+q1, q2, q3 = st.columns(3)
+quick_white_area = q1.checkbox("White Area Validation", value=False)
+quick_tr_atr = q2.checkbox("TR > ATR Validation", value=False)
+quick_124 = q3.checkbox("1-2-4 Validation", value=False)
+
+active_validations = list(selected_validations)
+if quick_white_area and "Check White Area in Zone" not in active_validations:
+    active_validations.append("Check White Area in Zone")
+if quick_tr_atr and "Include TR > ATR" not in active_validations:
+    active_validations.append("Include TR > ATR")
+if quick_124 and "Include one two ka four check" not in active_validations:
+    active_validations.append("Include one two ka four check")
+
+scan_period_days = st.slider("Select Scan period days", min_value=5, max_value=730, value=120, step=5)
+include_chart = st.checkbox("Include chart", value=True)
+only_fresh_chart = st.checkbox("Only Fresh Zone on Chart & Entry Labels", value=True)
+
+with st.expander("⚙️ Candle Body, ATR & 1-2-4 Parameters", expanded=False):
+    c1, c2, c3, c4 = st.columns(4)
+    base_tol_ratio = c1.slider("बेस कॅन्डल कमाल रेंज (BASE_TOL)", 0.2, 0.99, 0.50, 0.05)
+    imp_ratio = c2.slider("Leg-In व Leg-Out किमान बॉडी % (IMP_RATIO)", 0.25, 0.90, 0.45, 0.05)
+    one_two_four_mult = c3.slider("1-2-4 विस्तार गुणांक", 1.5, 6.0, 3.0, 0.5)
+    continuation_imp_relax = c4.checkbox("Continuation साठी थोडा सैल Impulse", value=False)
+
+scan_clicked = st.button("🔍 Scan Now")
+
+
+# ---------------------------------------------------------
+# 4. डेटा लोडिंग आणि इंडिकेटर्स
+# ---------------------------------------------------------
+def _clean_ohlc(raw_df: pd.DataFrame) -> pd.DataFrame:
+    if raw_df is None or raw_df.empty:
+        return pd.DataFrame()
+    df = raw_df.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    cols = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c in df.columns]
+    if not {"Open", "High", "Low", "Close"}.issubset(set(cols)):
+        return pd.DataFrame()
+    df = df[cols].dropna()
+    if not isinstance(df.index, pd.DatetimeIndex):
+        df.index = pd.to_datetime(df.index)
+    return df
+
+
+def _resample_ohlc(df: pd.DataFrame, rule: str) -> pd.DataFrame:
+    agg_dict = {"Open": "first", "High": "max", "Low": "min", "Close": "last"}
+    if "Volume" in df.columns:
+        agg_dict["Volume"] = "sum"
+    return df.resample(rule).agg(agg_dict).dropna(subset=["Open", "High", "Low", "Close"])
+
+
+@st.cache_data(ttl=300)
+def fetch_ohlc(yf_symbol: str, interval_label: str, days: int):
+    cfg = TIMEFRAME_CONFIG[interval_label]
+    effective_days = min(days, cfg["max_days"])
+    try:
+        raw = yf.download(
+            yf_symbol,
+            period=f"{effective_days}d",
+            interval=cfg["yf_interval"],
+            progress=False,
+            auto_adjust=False,
+            threads=False,
+        )
+        df = _clean_ohlc(raw)
+        if df.empty and cfg["fallback_interval"]:
+            raw_fb = yf.download(
+                yf_symbol,
+                period=f"{min(days, 59)}d",
+                interval=cfg["fallback_interval"],
+                progress=False,
+                auto_adjust=False,
+                threads=False,
+            )
+            df = _clean_ohlc(raw_fb)
+        if df.empty:
+            return pd.DataFrame(), f"{yf_symbol} ({interval_label}): डेटा मिळाला नाही"
+        if cfg["resample_rule"]:
+            df = _resample_ohlc(df, cfg["resample_rule"])
+        if df.empty:
+            return pd.DataFrame(), f"{yf_symbol} ({interval_label}): Resample नंतर डेटा रिकामा"
+        return df, None
+    except Exception as exc:
+        return pd.DataFrame(), f"{yf_symbol} ({interval_label}): {exc}"
+
+
+def prepare_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    df["Range"] = df["High"] - df["Low"]
+    df["Body"] = (df["Close"] - df["Open"]).abs()
+    df["Avg_Range_20"] = df["Range"].rolling(20, min_periods=1).mean().shift(1).fillna(df["Range"])
+    prev_close = df["Close"].shift(1)
+    tr = pd.concat(
+        [
+            df["High"] - df["Low"],
+            (df["High"] - prev_close).abs(),
+            (df["Low"] - prev_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    df["TR"] = tr
+    df["ATR"] = tr.rolling(14, min_periods=1).mean()
+    return df
+
+
+# ---------------------------------------------------------
+# 5. कॅन्डलस्टिक व Validation नियम
+# ---------------------------------------------------------
+def is_bullish_impulse_candle(row: pd.Series, avg_range: float, imp_ratio: float, relaxed: bool = False) -> bool:
+    rng = float(row["Range"])
+    body = float(row["Close"] - row["Open"])
+    if rng <= 0 or body <= 0:
+        return False
+    eff_ratio = max(0.25, imp_ratio - 0.12) if relaxed else imp_ratio
+    eff_range = avg_range * 0.80 if relaxed else avg_range
+    return (body / rng) >= eff_ratio and rng >= eff_range
+
+
+def is_bearish_impulse_candle(row: pd.Series, avg_range: float, imp_ratio: float, relaxed: bool = False) -> bool:
+    rng = float(row["Range"])
+    body = float(row["Open"] - row["Close"])
+    if rng <= 0 or body <= 0:
+        return False
+    eff_ratio = max(0.25, imp_ratio - 0.12) if relaxed else imp_ratio
+    eff_range = avg_range * 0.80 if relaxed else avg_range
+    return (body / rng) >= eff_ratio and rng >= eff_range
+
+
+def validate_one_two_ka_four(is_demand: bool, leg_out: pd.Series, base_slice: pd.DataFrame, risk: float, mult_target: float = 3.0) -> bool:
+    base_unit = max(float(base_slice["Range"].mean()), risk, 1e-9)
+    legout_2x_ok = float(leg_out["Range"]) >= (1.5 * base_unit)
+    impulse_move = (
+        (float(leg_out["Close"]) - float(base_slice["High"].max()))
+        if is_demand
+        else (float(base_slice["Low"].min()) - float(leg_out["Close"]))
+    )
+    return bool(legout_2x_ok and impulse_move >= (mult_target * base_unit))
+
+
+def validate_white_area(is_demand: bool, leg_in: pd.Series, base_slice: pd.DataFrame, leg_out: pd.Series) -> bool:
+    clean_base = float(base_slice["Body"].sum()) <= (float(base_slice["Range"].sum()) * 0.70)
+    if is_demand:
+        return bool(float(leg_out["Close"]) > max(float(leg_in["High"]), float(base_slice["High"].max())) and clean_base)
+    return bool(float(leg_out["Close"]) < min(float(leg_in["Low"]), float(base_slice["Low"].min())) and clean_base)
+
+
+def evaluate_zone_status(df: pd.DataFrame, leg_out_idx: int, is_demand: bool, proximal: float, distal: float) -> str:
+    future = df.iloc[leg_out_idx + 1 :]
+    if future.empty:
+        return "Fresh Zone"
+    touched = False
+    target_price = proximal + (proximal - distal) * 2 if is_demand else proximal - (distal - proximal) * 2
+    for _, row in future.iterrows():
+        lo, hi = float(row["Low"]), float(row["High"])
+        if is_demand:
+            if lo <= proximal:
+                touched = True
+            if touched and lo < distal:
+                return "Stoploss Zone"
+            if touched and hi >= target_price:
+                return "Target Zone"
+        else:
+            if hi >= proximal:
+                touched = True
+            if touched and hi > distal:
+                return "Stoploss Zone"
+            if touched and lo <= target_price:
+                return "Target Zone"
+    return "Tested Zone" if touched else "Fresh Zone"
+
+
+# ---------------------------------------------------------
+# 6. सप्लाई / डिमांड झोन स्कॅनर (चारही पॅटर्न)
+# ---------------------------------------------------------
+def scan_zones_for_df(
+    df: pd.DataFrame,
+    display_symbol: str,
+    interval_label: str,
+    max_bases: int,
+    base_tol: float,
+    imp_ratio: float,
+    dist_limit_pct: float,
+    allowed_statuses: list,
+    allowed_types: list,
+    allowed_patterns: list,
+    validations: list,
+    one_two_four_mult: float,
+    continuation_relax: bool = False,
+):
+    results = []
+    if len(df) < max_bases + 10:
+        return results
+
+    df = prepare_indicators(df)
+    current_price = float(df["Close"].iloc[-1])
+    if current_price <= 0:
+        return results
+
+    val_set, pat_set = set(validations), set(allowed_patterns)
+    only_1_leg = "Include 1 legout only" in val_set
+    only_3_leg = "Include 3 legout only" in val_set
+
+    for leg_in_idx in range(2, len(df) - 2):
+        leg_in = df.iloc[leg_in_idx]
+        leg_in_rng = float(leg_in["Range"])
+        if leg_in_rng <= 0:
+            continue
+
+        avg_rng = float(leg_in["Avg_Range_20"])
+        leg_in_bull = is_bullish_impulse_candle(leg_in, avg_rng, imp_ratio, relaxed=False)
+        leg_in_bear = is_bearish_impulse_candle(leg_in, avg_rng, imp_ratio, relaxed=False)
+        if not (leg_in_bull or leg_in_bear):
+            continue
+
+        if "Check wick in legin" in val_set:
+            body_in = abs(float(leg_in["Close"] - leg_in["Open"]))
+            upper_w = float(leg_in["High"]) - max(float(leg_in["Open"]), float(leg_in["Close"]))
+            lower_w = min(float(leg_in["Open"]), float(leg_in["Close"])) - float(leg_in["Low"])
+            if max(upper_w, lower_w) > body_in * 1.2:
+                continue
+
+        if "Include time validation" in val_set and isinstance(df.index[leg_in_idx], pd.Timestamp):
+            t_min = df.index[leg_in_idx].hour * 60 + df.index[leg_in_idx].minute
+            if not (555 <= t_min <= 915):
+                continue
+
+        behind_legin = df.iloc[leg_in_idx - 1]
+
+        for b_count in range(1, max_bases + 1):
+            base_start, base_end = leg_in_idx + 1, leg_in_idx + 1 + b_count
+            if base_end >= len(df):
+                continue
+
+            base_slice = df.iloc[base_start:base_end]
+            # Boring Base: High-Low <= 0.50 * Leg-In Range (body ignored)
+            if len(base_slice) != b_count or (base_slice["Range"] > leg_in_rng * base_tol).any():
+                continue
+
+            leg_out_span = 3 if (only_3_leg and not only_1_leg) else 1
+            out_end = min(len(df) - 1, base_end + leg_out_span - 1)
+            leg_out = df.iloc[out_end]
+            leg_out_rng = float(df.iloc[base_end : out_end + 1]["High"].max() - df.iloc[base_end : out_end + 1]["Low"].min())
+            if leg_out_rng <= 0 or leg_out_rng <= leg_in_rng:
+                continue
+
+            leg_out_bull = float(leg_out["Close"]) > float(leg_out["Open"])
+            leg_out_bear = float(leg_out["Close"]) < float(leg_out["Open"])
+            is_cont = (leg_in_bull and leg_out_bull) or (leg_in_bear and leg_out_bear)
+
+            if is_cont and continuation_imp_relax:
+                if leg_in_bull and not is_bullish_impulse_candle(leg_in, avg_rng, imp_ratio, relaxed=True):
+                    continue
+                if leg_in_bear and not is_bearish_impulse_candle(leg_in, avg_rng, imp_ratio, relaxed=True):
+                    continue
+
+            if "Check Candle Behind Legin Covered" in val_set:
+                if not (float(leg_in["High"]) > float(behind_legin["High"]) and float(leg_in["Low"]) < float(behind_legin["Low"])):
+                    continue
+
+            if "Include TR > ATR" in val_set:
+                if not (float(leg_out["TR"]) > float(leg_out["ATR"])):
+                    continue
+
+            if "Check Legout formation" in val_set and leg_out_span == 3:
+                out_slice = df.iloc[base_end : out_end + 1]
+                if leg_out_bull and not (out_slice["Close"] >= out_slice["Open"]).all():
+                    continue
+                if leg_out_bear and not (out_slice["Close"] <= out_slice["Open"]).all():
+                    continue
+
+            if "Include legout covered check" in val_set and out_end + 1 < len(df):
+                nxt = df.iloc[out_end + 1]
+                if float(nxt["High"]) > float(leg_out["High"]) and float(nxt["Low"]) < float(leg_out["Low"]):
+                    continue
+
+            if leg_out_bull:
+                ztype = "Scan Demand"
+                pattern = "Demand (RBR)" if leg_in_bull else "Demand (DBR)"
+                proximal = float(base_slice["High"].max())
+                distal = float(min(base_slice["Low"].min(), leg_out["Low"]))
+                is_demand = True
+            elif leg_out_bear:
+                ztype = "Scan Supply"
+                pattern = "Supply (DBD)" if leg_in_bear else "Supply (RBD)"
+                proximal = float(base_slice["Low"].min())
+                distal = float(max(base_slice["High"].max(), leg_out["High"]))
+                is_demand = False
+            else:
+                continue
+
+            if ztype not in allowed_types or pattern not i
