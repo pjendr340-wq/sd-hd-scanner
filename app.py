@@ -530,9 +530,7 @@ else:
 
 st.caption(f"Showing {len(rows)} ONLY 1-Boring Fresh Zone(s) — {sort_order}")
 if rows:
-            compact_rows = [
-            {
-                "Symbol": r.get("Symbol", ""),
+            st.dataframe(pd.DataFrame([{"Symbol": r.get("Symbol", ""), "Time": r.get("TF", ""), "Pattern": str(r.get("Pattern", "")).replace("Demand ", "").replace("Supply ", "").strip("()"), "Entry": r.get("Entry", "")} for r in rows]), use_container_width=True, hide_index=True)
                 "Time": r.get("TF", ""),
                 "Pattern": str(r.get("Pattern", ""))
                 .replace("Demand ", "")
@@ -546,8 +544,8 @@ if rows:
     if include_chart:
         st.divider()
         st.subheader("📊 Stacked 1-Boring Fresh Zone Charts (Till Last Oldest Zone)")
-        shown = rows if show_all_charts else rows[: int(max_charts_show)]
-        for idx, chosen in enumerate(shown, start=1):
+        shown = rows if show_all_cha[: int(max_charts_show)]
+        for idx, chosen enumerate(shown, start=1):
             st.markdown(f"**{idx}. {chosen['Symbol']}** | {chosen['TF']} | {chosen['formed_time']} | {chosen['Pattern']} | {chosen['LegsOut']}L | Entry ₹{chosen['Entry']} | SL ₹{chosen['Distal']}")
             df_c, _ = fetch_ohlc(map_to_yf_symbol(chosen["Symbol"]), chosen["TF"], int(scan_period_days))
             if not df_c.empty:
