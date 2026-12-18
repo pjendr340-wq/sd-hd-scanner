@@ -581,7 +581,10 @@ def scan_zones_for_df(
 # ---------------------------------------------------------
 # 7. क्लिअर पॅटर्न चार्ट (Leg-In -> Boring Base -> Leg-Out)
 # ---------------------------------------------------------
-def build_clean_sd_chart(
+
+    fig.add_trace(
+        go.Scatter(
+  def build_clean_sd_chart(
     df: pd.DataFrame,
     zone: dict,
     title: str,
@@ -643,10 +646,7 @@ def build_clean_sd_chart(
             showlegend=False,
             hovertemplate=f"{zone['Pattern']} Entry: ₹{zone['Proximal']:.2f}<extra></extra>",
         )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=[x_start, x_end],
+    )  x=[x_start, x_end],
             y=[zone["Distal"], zone["Distal"]],
             mode="lines",
             line=dict(color=line_color, width=1.3, dash="dot"),
