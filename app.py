@@ -581,7 +581,118 @@ def scan_zones_for_df(
 # ---------------------------------------------------------
 # 7. क्लिअर पॅटर्न चार्ट (Leg-In -> Boring Base -> Leg-Out)
 # ---------------------------------------------------------
+def build_clean_sd_chart(
+    df: pd.DataFrame,
+    zone: dict,
+    title: str,
+    focus_pattern_only: bool = True,
+    pad_before: int = 12,
+    pad_after: int = 18,
+) -> go.Figure:
+    if focus_pattern_only:
+        leg_in_pos = int(df.index.get_indexer([zone["LegIn_Time"]], method="nearest")[0])
+        leg_out_pos = int(df.index.get_indexer([zone["LegOut_Time"]], method="nearest")[0])
+        start_pos = max(0, leg_in_pos - pad_before)
+        end_pos = min(len(df), leg_out_pos + pad_after + 1)
+        sub_df = df.iloc[start_pos:end_pos]
+    else:
+        sub_df = df
 
+    x_labels = sub_df.index.strftime("%d %b %H:%M")
+
+    fig = go.Figure(
+        data=[
+            go.Candlestick(
+                x=x_labels,
+                open=sub_df["Open"],
+                high=sub_df["High"],
+                low=sub_df["Low"],
+                close=sub_df["Close"],
+                name="Price",
+                increasing_line_color="#16a34a",
+                decreasing_line_color="#dc2626",
+            )
+        ]
+    )
+
+    is_demand = zone["Side"] == "DEMAND"
+    y_top = max(zone["Proximal"], zone["Distal"])
+    y_bot = min(zone["Proximal"], zone["Distal"])
+
+    formed_pos = int(df.index.get_indexer([zone["Formed_Time"]], method="nearest")[0])
+    leg_in_pos = int(df.index.get_indexer([zone["LegIn_Time"]], method="nearest")[0])
+    leg_out_pos = int(df.index.get_indexer([zone["LegOut_Time"]], method="nearest")[0])
+
+    start_pos = max(0, leg_in_pos - pad_before) if focus_pattern_only else 0
+    x_start = df.index[max(formed_pos, start_pos)].strftime("%d %b %H:%M")
+    x_end = x_labels[-1]
+
+    line_color = "rgba(22, 163, 74, 0.92)" if is_demand else "rgba(220, 38, 38, 0.92)"
+    fill_color = "rgba(22, 163, 74, 0.14)" if is_demand else "rgba(220, 38, 38, 0.14)"
+
+    fig.add_trace(
+        go.Scatter(
+            x=[x_start, x_end, x_end, x_start, x_start],
+            y=[y_bot, y_bot, y_top, y_top, y_bot],
+            fill="toself",
+            fillcolor=fill_color,
+            line=dict(color="rgba(0,0,0,0)", width=0),
+            mode="lines",
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=[x_start, x_end],
+            y=[zone["Proximal"], zone["Proximal"]],
+            mode="lines",
+            line=dict(color=line_color, width=1.8, dash="solid"),
+            showlegend=False,
+            hovertemplate=f"{zone['Pattern']} Entry: ₹{zone['Proximal']:.2f}<extra></extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=[x_start, x_end],
+            y=[zone["Distal"], zone["Distal"]],
+            mode="lines",
+            line=dict(color=line_color, width=1.3, dash="dot"),
+            showlegend=False,
+            hovertemplate=f"{zone['Pattern']} Distal: ₹{zone['Distal']:.2f}<extra></extra>",
+        )
+    )
+
+    x_leg_in = df.index[leg_in_pos].strftime("%d %b %H:%M")
+    x_base = df.index[formed_pos].strftime("%d %b %H:%M")
+    x_leg_out = df.index[leg_out_pos].strftime("%d %b %H:%M")
+
+    fig.add_annotation(x=x_leg_in, y=float(df.iloc[leg_in_pos]["High"]), text="Leg-In", yshift=26, showarrow=False, font=dict(size=9, color="#111111"))
+    fig.add_annotation(x=x_base, y=y_bot, text=f"Base({zone['Base']})", yshift=-22, showarrow=False, font=dict(size=9, color="#111111"))
+    fig.add_annotation(x=x_leg_out, y=float(df.iloc[leg_out_pos]["High"]), text="Leg-Out", yshift=26, showarrow=False, font=dict(size=9, color="#111111"))
+
+    fig.add_annotation(
+        x=x_end,
+        y=zone["Proximal"],
+        text=f"Entry ₹{zone['Proximal']:.2f}",
+        xanchor="left",
+        yanchor="middle",
+        showarrow=False,
+        font=dict(size=10, color="#ffffff"),
+        bgcolor="#16a34a" if is_demand else "#dc2626",
+        borderpad=2,
+    )
+
+    fig.update_xaxes(type="category", nticks=6)
+    fig.update_layout(
+        title=title,
+        xaxis_rangeslider_visible=False,
+        template="plotly_white",
+        height=410,
+        margin=dict(l=10, r=105, t=48, b=35),
+        hovermode="closest",
+    )
+    return fig
     
             
 # ---------------------------------------------------------
