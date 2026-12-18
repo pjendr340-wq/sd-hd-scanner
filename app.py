@@ -421,7 +421,15 @@ def scan_zones_for_df(
                 "formed_ts": df.index[out_end].timestamp(),
                 "formed_time": str(df.index[out_end]),
             })
-    return results
+        seen_zones, unique_results = set(), []
+    for item in sorted(results, key=lambda x: x["Score"], reverse=True):
+        key = (item["Symbol"], item["TF"], item["Type"], item["leg_in_pos"], item["base_start_pos"])
+        fkey = (item["Symbol"], item["TF"], item["Pattern"], item["Entry"], item["Distal"], item["formed_time"])
+        if key in seen_zones or fkey in seen_zones:
+            continue
+        seen_zones.update([key, fkey])
+        unique_results.append(item)
+    return unique_results
 
 
 def build_zone_chart(df: pd.DataFrame, zone: dict) -> go.Figure:
