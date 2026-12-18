@@ -710,45 +710,6 @@ elif all_results:
     st.success(f"{len(res_df)} Fresh झोन सापडले.")
     st.dataframe(res_df, use_container_width=True)
     st.download_button("⬇️ Download CSV", data=res_df.to_csv(index=False).encode("utf-8"), file_name="fresh_supply_demand_zones.csv", mime="text/csv")
-
-    
-
-
-include_chart:
-        st.subheader("📈 Zone Chart Preview")
-        opts = [f"{r['Symbol']} | {r['Interval']} | {r['Type']} ({r['Dist %']}%)" for r in all_results]
-        idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i], key="chart_zone_idx")
-        fig = build_zone_chart(all_results[idx])
-        try:
-            st.plotly_chart(fig, width="stretch")
-        except TypeError:
-            st.plotly_chart(fig, use_container_width=True)
-
-if include_chart:
-        st.subheader("📈 Zone Chart Preview")
-        opts = [f"{r['Symbol']} | {r['Interval']} | {r['Type']} ({r['Dist %']}%)" for r in all_results]
-        idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i], key="chart_zone_idx")
-        fig = build_zone_chart(all_results[idx])
-        try:
-            st.plotly_chart(fig, width="stretch")
-        except TypeError:
-            st.plotly_chart(fig, use_container_width=True)
-if include_chart:
-        st.subheader("📈 Zone Chart Preview")
-        opts = [f"{r['Symbol']} | {r['Interval']} | {r['Type']} ({r['Dist %']}%)" for r in all_results]
-        idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i], key="chart_zone_idx")
-        fig = build_zone_chart(all_results[idx])
-        try:
-            st.plotly_chart(fig, width="stretch")
-        except TypeError:
-            st.plotly_chart(fig, use_container_width=True)
-
-if include_chart:
-        st.subheader("📈 Zone Chart Preview")
-        opts = [f"{r['Symbol']} | {r['Interval']} | {r['Type']} ({r['Dist %']}%)" for r in all_results]
-        idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i], key="chart_zone_idx")
-        fig = build_zone_chart(all_results[idx])
-        try:
     if include_chart and all_results:
         st.subheader("📜 एकाखाली एक Zone Slides (Vertical Scroll)")
         p_col1, p_col2 = st.columns([1, 2])
@@ -781,11 +742,10 @@ if include_chart:
                     fig = build_zone_chart(r)
                     st.plotly_chart(fig, use_container_width=True, key=f"slide_chart_{i}")
                 except Exception as chart_err:
-                    st.warning(f"चार्ट रेंडर करता आला नाही
+                    st.warning(f"चार्ट रेंडर करता आला नाही: {chart_err}")
+    
 
-        
 
 
-: {chart_err}")
 
         
