@@ -529,8 +529,8 @@ else:
     rows = sorted(rows, key=lambda r: (-r.get("Score", 0.0), r.get("formed_ts", 0.0)))
 
 st.caption(f"Showing {len(rows)} ONLY 1-Boring Fresh Zone(s) — {sort_order}")
-if rows:
-            st.dataframe(pd.DataFrame([{"Symbol": r.get("Symbol", ""), "Time": r.get("TF", ""), "Pattern": str(r.get("Pattern", "")).replace("Demand ", "").replace("Supply ", "").strip("()"), "Entry": r.get("Entry", "")} for r in rows]), use_container_width=True, hide_index=True)
+if rows:.
+     stdataframe(pd.DataFrame([{"Symbol": r.get("Symbol", ""), "Time": r.get("TF", ""), "Pattern": str(r.get("Pattern", "")).replace("Demand ", "").replace("Supply ", "").strip("()"), "Entry": r.get("Entry", "")} for r in rows]), use_container_width=True, hide_index=True)
                 "Time": r.get("TF", ""),
                 "Pattern": str(r.get("Pattern", ""))
                 .replace("Demand ", "")
@@ -540,13 +540,5 @@ if rows:
             }
             for r in rows
         ]
-        st.dataframe(pd.DataFrame(compact_rows), use_container_width=True, hide_index=True)
-    if include_chart:
-        st.divider()
-        st.subheader("📊 Stacked 1-Boring Fresh Zone Charts (Till Last Oldest Zone)")
-        shown = rows if show_all_cha[: int(max_charts_show)]
-        for idx, chosen enumerate(shown, start=1):
-            st.markdown(f"**{idx}. {chosen['Symbol']}** | {chosen['TF']} | {chosen['formed_time']} | {chosen['Pattern']} | {chosen['LegsOut']}L | Entry ₹{chosen['Entry']} | SL ₹{chosen['Distal']}")
-            df_c, _ = fetch_ohlc(map_to_yf_symbol(chosen["Symbol"]), chosen["TF"], int(scan_period_days))
-            if not df_c.empty:
-                st.plotly_chart(build_zone_chart(df_c, chosen), use_container_width=True, config={"displayModeBar": False}, key=f"zone_chart_{idx}_{chosen['Symbol']}_{chosen['TF']}_{chosen['formed_time']}")
+        st.dataframe(pd.DataFrame(compact_rows), use_container_width       
+    
