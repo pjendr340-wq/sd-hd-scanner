@@ -770,3 +770,36 @@ if include_chart:
         idx = st.selectbox("चार्ट पाहण्यासाठी झोन निवडा:", range(len(opts)), format_func=lambda i: opts[i], key="chart_zone_idx")
         fig = build_zone_chart(all_results[idx])
         try:
+    if include_chart and all_results:
+        st.subheader("📜 एकाखाली एक Zone Slides (Vertical Scroll)")
+        p_col1, p_col2 = st.columns([1, 2])
+        per_page = p_col1.selectbox("प्रती पान चार्ट्स", [10, 20, 30, 50, 100], index=1, key="slides_per_page")
+        total_pages = max(1, (len(all_results) + per_page - 1) // per_page)
+        page_no = p_col2.number_input("पान क्रमांक", min_value=1, max_value=total_pages, value=1, step=1, key="slides_page_no")
+
+        start_idx = (int(page_no) - 1) * int(per_page)
+        end_idx = min(len(all_results), start_idx + int(per_page))
+        st.caption(f"दाखवत आहोत: {start_idx + 1} ते {end_idx} / एकूण {len(all_results)} Fresh झोन")
+
+        for i in range(start_idx, end_idx):
+            r = all_results[i]
+            if "_df" not in r or r["_df"] is None or r["_df"].empty:
+                continue
+            risk = max(abs(float(r["_zone_top"]) - float(r["_zone_bottom"])), 1e-6)
+            if r["_is_demand"]:
+                entry, sl = float(r["_zone_top"]), float(r["_zone_bottom"])
+                target = entry + 2.0 * risk
+            else:
+                entry, sl = float(r["_zone_bottom"]), float(r["_zone_top"])
+                target = entry - 2.0 * risk
+
+            with st.container(border=True):
+                st.markdown(
+                    f"**{i + 1}. {r['Symbol']}** · `{r['Interval']}` · **{r['Type']}** · Dist: `{r['Dist %']}%`  \n"
+                    f"Entry: `₹{entry:.2f}` | SL: `₹{sl:.2f}` | Target (1:2): `₹{target:.2f}`"
+                )
+                try:
+                    fig = build_zone_chart(r)
+                    st.plotly_chart(fig, use_container_width=True, key=f"slide_chart_{i}")
+                except Exception as chart_err:
+                    st.warning(f"चार्ट रेंडर करता आला नाही: {chart_err}")
