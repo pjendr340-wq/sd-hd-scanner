@@ -217,3 +217,163 @@ def scan_zones_for_df(df: pd.DataFrame, symbol: str, tf: str, max_bases: int = 3
                 }
             )
     return zones
+def build_zone_chart(df: pd.DataFrame, zone: dict) -> go.Figure:
+    leg_in_pos = zone["leg_in_pos"]
+    base_pos = zone["base_end"]
+    leg_out_pos = zone["leg_out_pos"]
+
+    pad_before = 12
+    pad_after = 18
+    start_idx = max(0, leg_in_pos - pad_before)
+    end_idx = min(len(df) - 1, leg_out_pos + pad_after)
+    sub = df.iloc[start_idx : end_idx + 1].copy()
+
+    labels = [ts.strftime("%d %b %H:%M") for ts in sub.index]
+    x_start = labels[max(0, leg_in_pos - start_idx)]
+    x_end = labels[-1]
+
+    is_demand = zone["Type"] == "Demand"
+    fill_color = "rgba(22, 163, 74, 0.18)" if is_demand else "rgba(220, 38, 38, 0.18)"
+    line_color = "#16a34a" if is_demand else "#dc2626"
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Candlestick(
+            x=labels,
+            open=sub["Open"],
+            high=sub["High"],
+            low=sub["Low"],
+            close=sub["Close"],
+            name=zone["Symbol"],
+            showlegend=False,
+        )
+    )
+
+    # Translucent Proximal-Distal band
+    fig.add_trace(
+        go.Scatter(
+            x=[x_start, x_end, x_end, x_start, x_start],
+            y=[zone["Proximal"], zone["Proximal"], zone["Distal"], zone["Distal"], zone["Proximal"]],
+            fill="toself",
+            fillcolor=fill_color,
+            line=dict(width=0),
+            mode="lines",
+            showlegend=False,
+            hoverinfo="skip",
+        )
+    )
+
+    # Solid Proximal (Entry) line
+    fig.add_trace(
+        go.Scatter(
+            x=[x_start, x_end],
+            y=[zone["Proximal"], zone["Proximal"]],
+            mode="lines",
+            line=dict(color=line_color, width=2, dash="solid"),
+            showlegend=False,
+            hovertemplate=f"{zone['Pattern']} Entry: ₹{zone['Proximal']}<extra></extra>",
+        )
+    )
+
+    # Dotted Distal line
+    fig.add_trace(
+        go.Scatter(
+            x=[x_start, x_end],
+            y=[zone["Distal"], zone["Distal"]],
+            mode="lines",
+            line=dict(color=line_color, width=1.5, dash="dot"),
+            showlegend=False,
+            hovertemplate=f"{zone['Pattern']} Distal: ₹{zone['Distal']}<extra></extra>",
+        )
+    )
+
+    x_leg_in = labels[max(0, min(len(labels) - 1, leg_in_pos - start_idx))]
+    x_base = labels[max(0, min(len(labels) - 1, base_pos - start_idx))]
+    x_leg_out = labels[max(0, min(len(labels) - 1, leg_out_pos - start_idx))]
+
+    y_leg_in = float(sub["High"].iloc[max(0, min(len(sub) - 1, leg_in_pos - start_idx))])
+    y_base = float(sub["Low"].iloc[max(0, min(len(sub) - 1, base_pos - start_idx))])
+    y_leg_out = float(sub["High"].iloc[max(0, min(len(sub) - 1, leg_out_pos - start_idx))])
+
+    fig.add_annotation(x=x_leg_in, y=y_leg_in, text="Leg-In", showarrow=False, yshift=14, font=dict(size=10, color="#111827"))
+    fig.add_annotation(x=x_base, y=y_base, text="Base", showarrow=False, yshift=-14, font=dict(size=10, color="#374151"))
+    fig.add_annotation(x=x_leg_out, y=y_leg_out, text="Leg-Out", showarrow=False, yshift=14, font=dict(size=10, color="#111827"))
+
+    fig.add_annotation(
+        x=x_end,
+        y=zone["Proximal"],
+        text=f"Entry ₹{zone['Proximal']}",
+        xanchor="left",
+        yanchor="middle",
+        showarrow=False,
+        font=dict(size=10, color="#ffffff"),
+        bgcolor="#16a34a" if is_demand else "#dc2626",
+        borderpad=2,
+    )
+
+    fig.update_xaxes(type="category", rangeslider_visible=False)
+    fig.update_yaxes(side="right")
+    fig.update_layout(
+        template="plotly_white",
+        height=430,
+        margin=dict(l=8, r=85, t=28, b=28),
+        title=f"{zone['Symbol']} ({zone['TF']}) — {zone['Pattern']} {zone['Type']} [{zone['Status']}]",
+    )
+    return fig
+
+
+st.title("NSE Supply & Demand Scanner")
+
+col1, col2, col3 = st.columns([2, 1, 1])
+with col1:
+    selected_symbols = st.multiselect("Symbols", PRESET_SYMBOLS, default=PRESET_SYMBOLS[:4])
+with col2:
+    tf = st.selectbox("Timeframe", list(TF_TO_MINUTES.keys()), index=5)
+with col3:
+    status_filter = st.selectbox(
+        "Status",
+        ["Fresh Zone", "Tested", "Stoploss", "Target", "All"],
+        index=0,
+    )
+
+max_bases = st.slider("Max Base Candles", min_value=1, max_value=3, value=3)
+scan_clicked = st.button("Scan Now", type="primary", use_container_width=True)
+
+if "scan_results" not in st.session_state:
+    st.session_state["scan_results"] = []
+
+if scan_clicked:
+    all_zones: list[dict] = []
+    for sym in selected_symbols:
+        df = fetch_data(sym, tf)
+        if not df.empty:
+            all_zones.extend(scan_zones_for_df(df, sym, tf, max_bases=max_bases))
+    st.session_state["scan_results"] = all_zones
+
+zones = st.session_state["scan_results"]
+if status_filter != "All":
+    filtered = [z for z in zones if z["Status"] == status_filter]
+else:
+    filtered = zones
+
+st.caption(f"Showing {len(filtered)} zone(s)")
+
+if filtered:
+    table_rows = [
+        {k: v for k, v in z.items() if k not in ("leg_in_pos", "base_start", "base_end", "leg_out_pos")}
+        for z in filtered
+    ]
+    st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
+
+    options = [
+        f"{idx}: {z['Symbol']} | {z['Pattern']} {z['Type']} | Entry ₹{z['Proximal']}"
+        for idx, z in enumerate(filtered)
+    ]
+    choice = st.selectbox("Select Zone to Chart", options)
+    chosen_idx = int(choice.split(":", 1)[0])
+    chosen_zone = filtered[chosen_idx]
+
+    df_chart = fetch_data(chosen_zone["Symbol"], chosen_zone["TF"])
+    if not df_chart.empty:
+        fig = build_zone_chart(df_chart, chosen_zone)
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
