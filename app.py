@@ -375,3 +375,179 @@ def scan_zones_for_df(
             seen.add(key)
             unique_results.append(item)
     return unique_results
+def build_zone_chart(df: pd.DataFrame, zone: dict) -> go.Figure:
+    leg_in_pos, b_pos, out_pos = int(zone["leg_in_pos"]), int(zone["base_start_pos"]), int(zone["leg_out_pos"])
+    start_idx = max(0, leg_in_pos - 4)
+    sub = df.iloc[start_idx : min(len(df), out_pos + 10)].copy()
+    if len(sub) < 4:
+        sub = df.tail(12).copy()
+
+    role_map = {leg_in_pos - start_idx: "LEG-IN", b_pos - start_idx: "1B-BASE", out_pos - start_idx: "LEG-OUT"}
+    x_labels = [f"{role_map.get(i, '')}<br>{ts.strftime('%d %b %H:%M')}" for i, ts in enumerate(sub.index)]
+    b_idx = max(0, min(len(x_labels) - 1, b_pos - start_idx))
+    entry, distal = float(zone["Entry"]), float(zone["Distal"])
+    z_top, z_bot = max(entry, distal), min(entry, distal)
+    is_dem = zone["Type"] == "Demand"
+
+    fig = go.Figure(data=[go.Candlestick(
+        x=x_labels, open=sub["Open"], high=sub["High"], low=sub["Low"], close=sub["Close"],
+        increasing_line_color="#16a34a", increasing_fillcolor="#22c55e",
+        decreasing_line_color="#dc2626", decreasing_fillcolor="#ef4444", whiskerwidth=0.35,
+    )])
+    fig.add_shape(
+        type="rect", xref="x", yref="y", x0=b_idx - 0.45, x1=len(x_labels) - 0.55, y0=z_bot, y1=z_top,
+        fillcolor=("rgba(34,197,94,0.20)" if is_dem else "rgba(239,68,68,0.20)"),
+        line=dict(color=("#15803d" if is_dem else "#b91c1c"), width=2),
+    )
+    y_min, y_max = min(float(sub["Low"].min()), z_bot), max(float(sub["High"].max()), z_top)
+    pad = max((y_max - y_min) * 0.08, (z_top - z_bot) * 0.5, 1e-6)
+    fig.update_xaxes(type="category", rangeslider_visible=False, showgrid=False, tickfont=dict(size=9))
+    fig.update_yaxes(range=[y_min - pad, y_max + pad], side="right", showgrid=True, gridcolor="rgba(0,0,0,0.08)")
+    fig.update_layout(
+        title=dict(
+            text=(
+                f"{zone['Symbol']} · {zone['TF']} · {zone['Pattern']} · Gap:{zone['Gap %']}% ({zone['GapDir']}) · "
+                f"Entry:{entry} / Distal:{distal} · CMP:{zone['CMP']}"
+            ),
+            font=dict(size=13),
+        ),
+        height=390, margin=dict(l=10, r=60, t=45, b=40),
+        paper_bgcolor="#ffffff", plot_bgcolor="#ffffff", showlegend=False,
+    )
+    return fig
+
+
+script_type = st.radio("Select Script Type", list(PRESET_SYMBOLS.keys()), horizontal=True)
+if st.session_state.get("last_script_type") != script_type:
+    st.session_state["last_script_type"] = script_type
+    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
+if "symbols_input_box" not in st.session_state:
+    st.session_state["symbols_input_box"] = PRESET_SYMBOLS[script_type]
+
+with st.expander("Select Time Intervals (2h, 1h, 30m, 15m, 10m, 5m, 3m)", expanded=True):
+    selected_intervals = checkbox_group_with_select_all(list(TIMEFRAME_CONFIG.keys()), "tf", ["1h", "15m", "5m"])
+with st.expander("Select Zone Types & Patterns", expanded=False):
+    selected_zone_types = checkbox_group_with_select_all(["Scan Demand", "Scan Supply"], "ztype", ["Scan Demand", "Scan Supply"])
+    selected_patterns = checkbox_group_with_select_all(ALL_PATTERNS, "pat", ALL_PATTERNS)
+with st.expander("Select Validation Types", expanded=False):
+    selected_validations = checkbox_group_with_select_all(VALIDATION_OPTIONS, "val", ["Check Candle Behind Legin Covered", "Include legout covered check"])
+
+with st.form("scanner_form", clear_on_submit=False):
+    symbols_text = st.text_input("Symbols (comma-separated):", key="symbols_input_box")
+    c1, c2, c3, c4 = st.columns(4)
+    ignore_distance_filter = c1.checkbox("Include ALL far zones", value=True)
+    max_distance_pct = c2.number_input("Max distance %", min_value=0.1, max_value=200.0, value=25.0, step=1.0)
+    zone_boundary_mode = c3.selectbox("Zone Boundary", ["Wick-to-Wick (Full 1B)", "Body-to-Wick (Refined)"])
+    strict_full_1b = c4.checkbox("Strict Untested (Full 1B Wick)", value=True)
+
+    g1, g2, g3, g4 = st.columns(4)
+    require_gap_in_legout = g1.checkbox("Base->LegOut Gap ज़रूरी", value=False)
+    max_legout_gap_pct = g2.number_input("Max Base->LegOut Gap %", min_value=0.5, max_value=50.0, value=15.0, step=0.5)
+    bucket_view = g3.selectbox("Distance View", ["All", "Near (<=1.5%)", "Near-Far (1.5-5%)", "Far (5-12%)", "Distant (>12%)"])
+    sort_order = g4.selectbox("Sort by", ["Near to Distant (Dist %)", "Newest first", "Oldest first", "Highest Score"])
+
+    q1, q2, q3, q4 = st.columns(4)
+    quick_white_area = q1.checkbox("White Area", value=False)
+    quick_tr_atr = q2.checkbox("TR > ATR", value=False)
+    quick_124 = q3.checkbox("1-2-4 Check", value=False)
+    only_strong_zones = q4.checkbox("ONLY Strong zones", value=False)
+
+    scan_period_days = st.slider("Intraday history days (1m max 7d, 5m/15m max 59d)", 5, 59, 59, 2)
+    ch1, ch2, ch3 = st.columns(3)
+    include_chart = ch1.checkbox("Include charts", value=True)
+    show_all_charts = ch2.checkbox("Show ALL charts", value=False)
+    max_charts_show = ch3.number_input("Max charts", 1, 200, 20, 5)
+
+    with st.expander("⚙️ Boring & Impulse Parameters", expanded=False):
+        p1, p2, p3 = st.columns(3)
+        base_tol_ratio = p1.slider("Max 1B / Leg-In (<=0.50)", 0.20, 0.50, 0.50, 0.05)
+        leg_out_min_mult = p2.slider("Min Leg-Out / Leg-In", 0.70, 3.00, 1.00, 0.05)
+        one_two_four_mult = p3.slider("1-2-4 Multiplier", 1.5, 6.0, 4.0, 0.5)
+
+    scan_submitted = st.form_submit_button("🔍 Scan ONLY Untested Fresh 1B Zones", use_container_width=True)
+
+active_validations = list(selected_validations)
+for flag, name in [
+    (quick_white_area, "Check White Area in Zone"),
+    (quick_tr_atr, "Include TR > ATR"),
+    (quick_124, "Include one two ka four check"),
+]:
+    if flag and name not in active_validations:
+        active_validations.append(name)
+
+if scan_submitted:
+    raw_symbols = [s.strip() for s in symbols_text.split(",") if s.strip()]
+    if not raw_symbols or not selected_intervals:
+        st.warning("कृपया कम से कम एक सिंबल और एक टाइमफ़्रेम चुनें।")
+        st.stop()
+
+    all_zones, df_cache, errors = [], {}, []
+    tasks = [(sym, tf) for sym in raw_symbols for tf in selected_intervals]
+    progress = st.progress(0.0, text="स्कैनिंग शुरू...")
+    done = 0
+    use_body_prox = zone_boundary_mode.startswith("Body-to-Wick")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {pool.submit(fetch_ohlc, map_to_yf_symbol(sym), tf, scan_period_days): (sym, tf) for sym, tf in tasks}
+        for fut in as_completed(futures):
+            sym, tf = futures[fut]
+            df, err = fut.result()
+            done += 1
+            progress.progress(done / len(tasks), text=f"स्कैन हुआ {done}/{len(tasks)}: {sym} ({tf})")
+            if err:
+                errors.append(err)
+                continue
+            df_cache[(sym, tf)] = df
+            all_zones.extend(scan_zones_for_df(
+                df=df, display_symbol=sym, interval_label=tf, base_tol=base_tol_ratio,
+                leg_out_min_mult=leg_out_min_mult, dist_limit_pct=max_distance_pct,
+                ignore_dist=ignore_distance_filter, allowed_types=selected_zone_types,
+                allowed_patterns=selected_patterns, validations=active_validations,
+                one_two_four_mult=one_two_four_mult, use_body_proximal=use_body_prox,
+                require_gap_in_legout=require_gap_in_legout, max_legout_gap_pct=max_legout_gap_pct,
+                strict_full_1b=strict_full_1b,
+            ))
+    progress.empty()
+
+    if bucket_view != "All":
+        all_zones = [z for z in all_zones if z["Bucket"] == bucket_view]
+    if only_strong_zones:
+        all_zones = [z for z in all_zones if z["Quality"] == "Strong"]
+
+    sort_map = {
+        "Near to Distant (Dist %)": lambda z: (z["Dist %"], -z["Score"]),
+        "Newest first": lambda z: (-z["formed_ts"], -z["Score"]),
+        "Oldest first": lambda z: (z["formed_ts"], -z["Score"]),
+        "Highest Score": lambda z: (-z["Score"], z["Dist %"]),
+    }
+    all_zones.sort(key=sort_map[sort_order])
+
+    st.session_state["scan_zones"] = all_zones
+    st.session_state["scan_df_cache"] = df_cache
+    st.session_state["scan_errors"] = errors
+
+if "scan_zones" in st.session_state:
+    zones = st.session_state["scan_zones"]
+    df_cache = st.session_state.get("scan_df_cache", {})
+    errors = st.session_state.get("scan_errors", [])
+
+    st.subheader(f"Untested Fresh 1B Zones: {len(zones)}")
+    if zones:
+        cols = ["Symbol", "TF", "Type", "Pattern", "Quality", "Score", "OutGap", "GapDir", "Gap %", "Entry", "Distal", "CMP", "Dist %", "formed_time"]
+        res_df = pd.DataFrame([{k: z[k] for k in cols} for z in zones])
+        st.dataframe(res_df, use_container_width=True, hide_index=True)
+        st.download_button("CSV डाउनलोड करें", res_df.to_csv(index=False).encode("utf-8"), "untested_1b_zones.csv", "text/csv")
+
+        if include_chart:
+            limit = len(zones) if show_all_charts else int(max_charts_show)
+            for z in zones[:limit]:
+                cached_df = df_cache.get((z["Symbol"], z["TF"]))
+                if cached_df is not None and not cached_df.empty:
+                    st.plotly_chart(build_zone_chart(cached_df, z), use_container_width=True)
+    else:
+        st.info("इस फ़िल्टर पर कोई Untested Fresh 1B ज़ोन नहीं मिला।")
+
+    if errors:
+        with st.expander(f"डेटा चेतावनियाँ ({len(errors)})", expanded=False):
+            for e in errors:
+                st.write(e)
