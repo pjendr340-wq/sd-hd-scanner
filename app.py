@@ -63,17 +63,7 @@ def fetch_ohlc(sym: str, tf: str, days: int) -> pd.DataFrame:
     return clean_ohlc_ist(raw, is_daily=(tf == "1d"))
 
 
-def build_chart(df: pd.DataFrame, z: dict) -> go.Figure:
-    in_pos, out_pos = int(z["leg_in_pos"]), int(z["leg_out_pos"])
-    sub = df.iloc[max(0, in_pos - 4) : min(len(df), out_pos + 15)].copy()
-    entry, distal = float(z["Entry"]), float(z["Distal"])
-    fig = go.Figure(
-        data=[go.Candlestick(x=list(range(len(sub))), open=sub["Open"], high=sub["High"], low=sub["Low"], close=sub["Close"])]
-    )
-    fig.add_hline(y=entry, line_dash="dash", line_width=2, line_color="#15803d" if z["Type"] == "Demand" else "#b91c1c")
-    fig.add_hline(y=distal, line_dash="dot", line_width=1.5, line_color="#334155")
-    fig.update_layout(title=f"{z['Symbol']} ({z['TF']}) | {z['Grade']} | Entry {entry:.2f} | SL {distal:.2f}", xaxis_rangeslider_visible=False, height=440)
-    return fig
+
 st.session_state.setdefault("zones", [])
 st.session_state.setdefault("dfs", {})
 st.session_state.setdefault("scan_meta", "")
