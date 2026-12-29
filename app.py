@@ -108,3 +108,128 @@ def build_chart(df: pd.DataFrame, z: dict) -> go.Figure:
         xaxis_rangeslider_visible=False, margin=dict(l=8, r=8, t=42, b=8), height=440,
     )
     return fig
+st.session_state.setdefault("zones", [])
+st.session_state.setdefault("dfs", {})
+st.session_state.setdefault("scan_meta", "")
+
+for label in VALIDATION_OPTIONS:
+    st.session_state.setdefault(
+        f"chk_{label}",
+        label in {
+            "Check White Area in Zone",
+            "Check Legout formation",
+            "Check wick in legin",
+            "Include TR > ATR",
+            "Include legout covered check",
+        },
+    )
+
+
+def _apply_select_all():
+    val = bool(st.session_state.get("chk_Select All", False))
+    for label in VALIDATION_OPTIONS:
+        st.session_state[f"chk_{label}"] = False if (val and label == "Include 3 legout only") else val
+
+
+with st.sidebar:
+    wl_choice = st.radio("Symbol List", ["Nifty 50", "Nifty Next 50"], index=0)
+    max_base_candles = st.number_input("Select max_base_candles", min_value=1, max_value=2, value=1)
+    use_dist_filter = st.checkbox("CMP Distance Filter (खूप दूरचे झोन वगळा)", value=True)
+    dist_limit_pct = st.number_input(
+        "Current price to zone entry price distance in %",
+        min_value=1.0, max_value=50.0, value=10.0, disabled=not use_dist_filter,
+    )
+    deep_history = st.checkbox("Deep History (शक्य तेवढे जुने Untested झोन)", value=True)
+    tfs = st.multiselect("Select Time Intervals", ALL_TFS, default=["1d"])
+    zone_types = st.multiselect("Select Zone Types", ["Demand", "Supply"], default=["Demand", "Supply"])
+    with st.expander("Select Validation Types", expanded=True):
+        st.checkbox("Select All", key="chk_Select All", on_change=_apply_select_all)
+        validations = [label for label in VALIDATION_OPTIONS if st.checkbox(label, key=f"chk_{label}")]
+    days = st.slider("Select Scan period days", min_value=15, max_value=3650, value=3650 if deep_history else 365)
+    include_chart = st.checkbox("Include chart", value=True)
+    preset_mode = st.selectbox("Validation Mode", ["Strict", "Relaxed"], index=0)
+    run_btn = st.button("Scan Now", type="primary", use_container_width=True)
+
+if run_btn:
+    st.session_state["scan_clicks"] = int(st.session_state.get("scan_clicks", 0)) + 1
+    syms = [s.strip().upper() for s in WATCHLISTS[wl_choice].split(",") if s.strip()]
+    active_tfs = tfs or ["1d"]
+    tasks = [(s, tf) for s in syms for tf in active_tfs]
+    allowed_patterns = [
+        p for p in ALL_PATTERNS
+        if ("Demand" in zone_types and p.startswith("Demand")) or ("Supply" in zone_types and p.startswith("Supply"))
+    ]
+    base_tol = 0.60 if preset_mode == "Relaxed" else 0.45
+    found, dfs, errs = [], {}, 0
+
+    status_box = st.empty()
+    bar = st.progress(0.0)
+    status_box.info(f"Click #{st.session_state['scan_clicks']} — Scanning {len(tasks)} tasks...")
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = {pool.submit(fetch_ohlc, s, tf, days): (s, tf) for s, tf in tasks}
+            done = 0
+            for fut in as_completed(futs, timeout=240):
+                s, tf = futs[fut]
+                done += 1
+                bar.progress(min(done / max(len(tasks), 1), 1.0))
+                status_box.caption(f"{done}/{len(tasks)}: {s} ({tf}) | Errors: {errs}")
+                try:
+                    df = fut.result(timeout=25)
+                except Exception:
+                    errs += 1
+                    continue
+                if df is None or df.empty:
+                    errs += 1
+                    continue
+                key = f"{s}|{tf}"
+                dfs[key] = df
+                for z in scan_ravi_sd_zones(
+                    df, s, tf, validations, allowed_patterns,
+                    max_base_candles=int(max_base_candles), base_tol=base_tol,
+                    dist_limit_pct=float(dist_limit_pct), use_dist_filter=bool(use_dist_filter),
+                    preset_mode=preset_mode,
+                ):
+                    if z.get("Fresh") != "Untested":
+                        continue
+                    z["_key"] = key
+                    found.append(z)
+    except Exception as e:
+        st.error(f"Scan error: {e}")
+    finally:
+        bar.empty()
+        status_box.empty()
+
+    st.session_state["zones"] = found
+    st.session_state["dfs"] = dfs
+    st.session_state["scan_meta"] = (
+        f"Click #{st.session_state['scan_clicks']} | List: {wl_choice} | "
+        f"Checked: {len(tasks)} | Empty/Errors: {errs} | Zones: {len(found)}"
+    )
+
+if st.session_state["scan_meta"]:
+    st.caption(st.session_state["scan_meta"])
+
+zones = [z for z in st.session_state["zones"] if z.get("Fresh") == "Untested"]
+dfs = st.session_state["dfs"]
+if not zones:
+    st.info("Scan Now दाबा (किंवा Strict ऐवजी Relaxed किंवा CMP Distance Filter OFF करून पहा).")
+else:
+    top = zones[0]
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Grade", top["Grade"])
+    c2.metric("Entry", f"{top['Entry']:.2f}")
+    c3.metric("SL / Distal", f"{top['Distal']:.2f}")
+    c4.metric("Volume", f"{top['VolRatio']}x")
+    c5.metric("Dist %", f"{top['Dist %']:.2f}%")
+    cols = [
+        "Grade", "Symbol", "TF", "Fresh", "Era", "AgeDays",
+        "BaseCandles", "LegOuts", "Type", "Pattern",
+        "VolRatio", "TRRatio", "RR", "Entry", "Distal", "CMP", "Dist %", "formed_time",
+    ]
+    st.dataframe(pd.DataFrame(zones)[cols], use_container_width=True)
+    if include_chart:
+        labels = [f"{z['Symbol']} | {z['TF']} | {z['Grade']} | Entry {z['Entry']}" for z in zones]
+        sel = st.selectbox("Chart निवडा", range(len(labels)), format_func=lambda i: labels[i])
+        st.plotly_chart(build_chart(dfs[zones[sel]["_key"]], zones[sel]), use_container_width=True)
