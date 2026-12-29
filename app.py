@@ -474,5 +474,5 @@ if st.button("Scan Untested Zones", use_container_width=True):
         progress = st.progress(0.0, text="Scanning...")
         done = 0
         with ThreadPoolExecutor(max_workers=6) as pool:
-            futs = {pool.submit(fetch_ohlc, yf_sym, tf,
+            futs = {pool.submit(...): ... for ... in ...}
                                 
