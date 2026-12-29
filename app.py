@@ -324,3 +324,100 @@ def scan_zones(
         )
     out.sort(key=lambda x: (x["Status"] != "PASS", x["Dist %"], x["formed_epoch"]))
     return out, cut_stats
+def build_chart(df: pd.DataFrame, z: dict) -> go.Figure:
+    in_pos, b_pos, out_pos = int(z["leg_in_pos"]), int(z["base_start_pos"]), int(z["leg_out_pos"])
+    start, end = max(0, in_pos - 4), min(len(df), out_pos + 14)
+    sub = df.iloc[start:end].copy()
+    entry, distal = float(z["Entry"]), float(z["Distal"])
+    z_top, z_bot = max(entry, distal), min(entry, distal)
+    is_dem = z["Type"] == "Demand"
+
+    x_vals = list(range(len(sub)))
+    in_x = max(0, in_pos - start)
+    b_x = max(0, b_pos - start)
+    out_x = max(0, out_pos - start)
+
+    fig = go.Figure(
+        data=[
+            go.Candlestick(
+                x=x_vals,
+                open=sub["Open"],
+                high=sub["High"],
+                low=sub["Low"],
+                close=sub["Close"],
+                name="Price",
+            )
+        ]
+    )
+
+    fig.add_shape(
+        type="rect",
+        xref="x",
+        yref="y",
+        x0=max(0, b_x - 0.45),
+        x1=len(sub) - 0.4,
+        y0=z_bot,
+        y1=z_top,
+        fillcolor="rgba(22, 163, 74, 0.24)" if is_dem else "rgba(220, 38, 38, 0.24)",
+        line=dict(color="#15803d" if is_dem else "#b91c1c", width=2),
+    )
+
+    annotations = [
+        dict(
+            x=in_x,
+            y=float(sub["Low"].iloc[in_x]) if is_dem else float(sub["High"].iloc[in_x]),
+            text="Leg-In",
+            showarrow=True,
+            arrowhead=2,
+            ax=0,
+            ay=28 if is_dem else -28,
+            font=dict(size=11),
+        ),
+        dict(
+            x=b_x,
+            y=z_top if is_dem else z_bot,
+            text="Base (1)",
+            showarrow=True,
+            arrowhead=2,
+            ax=0,
+            ay=-28 if is_dem else 28,
+            font=dict(size=11),
+        ),
+        dict(
+            x=out_x,
+            y=float(sub["High"].iloc[out_x]) if is_dem else float(sub["Low"].iloc[out_x]),
+            text="Leg-Out",
+            showarrow=True,
+            arrowhead=2,
+            ax=0,
+            ay=-28 if is_dem else 28,
+            font=dict(size=11),
+        ),
+    ]
+
+    cmp_val = float(z["CMP"])
+    zone_thick_pct = abs(z_top - z_bot) / max(cmp_val, 1e-9) * 100.0
+    flag_txt = " | Thin/Gap Zone" if (float(z["RR"]) > 25 or zone_thick_pct < 0.15) else ""
+
+    fig.add_hline(
+        y=entry,
+        line_dash="dash",
+        line_color="#15803d" if is_dem else "#b91c1c",
+        annotation_text=f"Entry: {entry:.2f}",
+        annotation_position="top left",
+    )
+    fig.add_hline(
+        y=distal,
+        line_dash="solid",
+        line_color="#0f172a",
+        annotation_text=f"SL: {distal:.2f}",
+        annotation_position="bottom left",
+    )
+    fig.add_hline(y=cmp_val, line_dash="dot", annotation_text=f"CMP: {cmp_val:.2f}")
+    fig.update_layout(
+        title=f"{z['Symbol']} ({z['TF']}) — {z['Pattern']} | RR {z['RR']}{flag_txt}",
+        annotations=annotations,
+        xaxis_rangeslider_visible=False,
+        height=470,
+    )
+    return fig
