@@ -425,4 +425,4 @@ if zones:
     else:
         zones.sort(key=lambda x: (x["Status"] != "PASS", -x["RR"], x["Dist %"]))
 
-    tbl = pd.DataFrame([{k: v for k, v in z.items() if not k.endswith("_pos") and k != "formed_epoch"} for 
+    
