@@ -477,27 +477,4 @@ if st.button("Scan Untested Zones", use_container_width=True):
             for fut in as_completed(futs):
                 sym, tf = futs[fut]
                 df_s, err = fut.result()
-                done += 1
-                progress.progress(done / max(len(tasks), 1), text=f"Scanned {done}/{len(tasks)}")
-                if err or df_s.empty:
-                    failed_count += 1
-                    continue
-                dfs_map[(sym, tf)] = df_s
-                z_list, cuts = scan_zones(
-                    df_s,
-                    sym,
-                    tf,
-                    validations,
-                    patterns,
-                    leg_mult,
-                    rr_min,
-                    dist_max,
-                    st.session_state["sd_preset"],
-                    include_debug,
-                    disable_rr_check,
-                    disable_dist_check,
-                )
-                all_zones.extend(z_list)
-                total_cuts["dist"] += cuts["dist"]
-                total_cuts["rr"] += cuts["rr"]
-        progress.empty()
+
