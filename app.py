@@ -788,3 +788,9 @@ if "scan_zones" in st.session_state:
         with st.expander(f"डेटा चेतावणी ({len(errors)})", expanded=False):
             for e in errors:
                 st.write(e)
+from sd_engine import clean_ohlc_ist
+from sd_ui import run_scan_and_render
+
+if "symbol_dfs" in locals() and symbol_dfs:
+    cleaned_dfs = {k: clean_ohlc_ist(v) for k, v in symbol_dfs.items()}
+    run_scan_and_render(cleaned_dfs, tf=locals().get("selected_tf", "15m"))
