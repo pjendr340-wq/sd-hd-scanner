@@ -425,4 +425,14 @@ if zones:
     else:
         zones.sort(key=lambda x: (x["Status"] != "PASS", -x["RR"], x["Dist %"]))
 
-    
+    tbl = pd.DataFrame([{k: v for k, v in z.items() if not k.endswith("_pos") and k != "formed_epoch"} for z in zones])
+    st.dataframe(tbl, use_container_width=True)
+    sel = st.selectbox(
+        "Chart साठी झोन निवडा",
+        range(len(zones)),
+        format_func=lambda i: f"{zones[i]['Symbol']} | {zones[i]['TF']} | {zones[i]['Pattern']} | {zones[i]['Status']} | {zones[i]['formed_time']}",
+    )
+    z = zones[sel]
+    key = (z["Symbol"], z["TF"])
+    if key in dfs_map:
+        st.plotly_chart(build_chart(dfs_map[key], z), use_container_width=True)
