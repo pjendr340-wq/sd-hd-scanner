@@ -773,5 +773,32 @@
     "entry": 185.2,
     "stop_loss": 185.79,
     "leg_out_mid": 184.91
+  },
+  "JIOFIN.NS|5m|DBD|2026-12-30 12:35 IST|198.1|197.17": {
+    "sent_at": "2026-12-30 13:12 IST",
+    "ticker": "JIOFIN",
+    "timeframe": "5m",
+    "zone_type": "DBD",
+    "entry": 198.1,
+    "stop_loss": 198.8,
+    "leg_out_mid": 197.17
+  },
+  "BAJAJHLDNG.NS|5m|RBR|2026-12-24 13:20 IST|11285.0|11330.5": {
+    "sent_at": "2026-12-30 13:12 IST",
+    "ticker": "BAJAJHLDNG",
+    "timeframe": "5m",
+    "zone_type": "RBR",
+    "entry": 11285.0,
+    "stop_loss": 11274.0,
+    "leg_out_mid": 11330.5
+  },
+  "ITC.NS|1h|DBD|2026-12-30 11:15 IST|297.35|295.98": {
+    "sent_at": "2026-12-30 13:12 IST",
+    "ticker": "ITC",
+    "timeframe": "1h",
+    "zone_type": "DBD",
+    "entry": 297.35,
+    "stop_loss": 298.3,
+    "leg_out_mid": 295.98
   }
 }
