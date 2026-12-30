@@ -809,5 +809,14 @@
     "entry": 778.05,
     "stop_loss": 779.35,
     "leg_out_mid": 776.6
+  },
+  "TECHM.NS|5m|DBR|2026-12-30 14:25 IST|909.5|911.02": {
+    "sent_at": "2026-12-30 14:58 IST",
+    "ticker": "TECHM",
+    "timeframe": "5m",
+    "zone_type": "DBR",
+    "entry": 909.5,
+    "stop_loss": 907.05,
+    "leg_out_mid": 911.02
   }
 }
