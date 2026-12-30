@@ -142,3 +142,208 @@ def passes_impulse_rules(df: pd.DataFrame, row: dict, max_base: int, strict: boo
     return False
 
 
+.Series, df_plot: pd.DataFrame, bars: int = 60, height: int = 460) -> go.Figure:
+    tail = df_plot.tail(max(12, int(bars))).copy()
+    labels = tail.index.strftime("%d %b %H:%M").tolist()
+    n_bars = len(labels)
+
+    default_start = max(0, n_bars - min(18, n_bars))
+    x_start = _find_zone_idx(labels, tail.index, str(sel.get("Base Start", "")).strip(), default_start)
+    x_end = max(x_start, _find_zone_idx(labels, tail.index, str(sel.get("Base End", "")).strip(), n_bars - 1))
+    x_box_end = n_bars - 1
+
+    entry_val = float(sel["Entry Price"])
+    sl_val = float(sel["Stop Loss"])
+    w_pts = zone_width_pts(sel)
+    w_pct = float(sel.get("SL Risk %", 0.0))
+    is_demand = sel["Zone Type"] in {"RBR", "DBR"}
+    z_bot, z_top = min(entry_val, sl_val), max(entry_val, sl_val)
+    zone_color = "#22c55e" if is_demand else "#ef4444"
+    zone_fill = "rgba(22, 163, 74, 0.36)" if is_demand else "rgba(239, 68, 68, 0.36)"
+
+    fig = go.Figure(
+        go.Candlestick(
+            x=list(range(n_bars)),
+            open=tail["Open"],
+            high=tail["High"],
+            low=tail["Low"],
+            close=tail["Close"],
+            increasing_line_color="#22c55e",
+            increasing_fillcolor="#22c55e",
+            decreasing_line_color="#ef4444",
+            decreasing_fillcolor="#ef4444",
+            whiskerwidth=0.5,
+            name=sel["Ticker"],
+        )
+    )
+
+    if x_end >= x_start:
+        fig.add_vrect(
+            x0=max(0, x_start - 0.45),
+            x1=min(n_bars - 1, x_end + 0.45),
+            fillcolor="rgba(250, 204, 21, 0.14)",
+            line_width=0,
+            layer="below",
+        )
+
+    fig.add_shape(
+        type="rect",
+        x0=x_start,
+        x1=x_box_end,
+        xref="x",
+        y0=z_bot,
+        y1=z_top,
+        yref="y",
+        fillcolor=zone_fill,
+        line=dict(color=zone_color, width=2),
+        layer="below",
+    )
+    fig.add_shape(
+        type="line",
+        x0=x_start,
+        x1=x_box_end,
+        xref="x",
+        y0=entry_val,
+        y1=entry_val,
+        yref="y",
+        line=dict(color="#4ade80", width=1.8, dash="dash"),
+    )
+    fig.add_shape(
+        type="line",
+        x0=x_start,
+        x1=x_box_end,
+        xref="x",
+        y0=sl_val,
+        y1=sl_val,
+        yref="y",
+        line=dict(color="#f87171", width=1.8, dash="dot"),
+    )
+
+    box_mid_x = (x_start + x_box_end) / 2
+    fig.add_annotation(
+        x=box_mid_x,
+        y=z_top,
+        text=f"Entry: ₹ {entry_val:.2f}",
+        showarrow=False,
+        yshift=14,
+        bgcolor="rgba(20, 83, 45, 0.95)",
+        bordercolor="#4ade80",
+        font=dict(color="#ffffff", size=11),
+    )
+    fig.add_annotation(
+        x=box_mid_x,
+        y=z_bot,
+        text=f"SL: ₹ {sl_val:.2f} | w: {w_pts:.2f} ({w_pct:.2f}%)",
+        showarrow=False,
+        yshift=-16,
+        bgcolor="rgba(127, 29, 29, 0.95)",
+        bordercolor="#f87171",
+        font=dict(color="#ffffff", size=11),
+    )
+
+    y_min = min(float(tail["Low"].min()), z_bot)
+    y_max = max(float(tail["High"].max()), z_top)
+    y_pad = max((y_max - y_min) * 0.06, 0.5)
+
+    tick_step = max(1, n_bars // 6)
+    tick_vals = list(range(0, n_bars, tick_step))
+    tick_text = [labels[i] for i in tick_vals]
+    short_ticker = str(sel["Ticker"]).replace("NIFTY_FIN_SERVICE", "FINNIFTY")[:14]
+
+    fig.update_layout(
+        template="plotly_dark",
+        title=f"{short_ticker} ({sel['Time Frame']}) | {sel['Zone Type']} | w: {w_pts:.2f} ({w_pct:.2f}%)",
+        xaxis=dict(tickmode="array", tickvals=tick_vals, ticktext=tick_text, showgrid=False),
+        yaxis=dict(
+            title="Price",
+            range=[y_min - y_pad, y_max + y_pad],
+            showgrid=True,
+            gridcolor="rgba(255,255,255,0.08)",
+        ),
+        xaxis_rangeslider_visible=False,
+        showlegend=False,
+        height=height,
+        margin=dict(l=10, r=10, t=82, b=40),
+    )
+    return fig
+
+
+if st.button("Scan Now", type="primary"):
+    if not time_intervals:
+        st.warning("कृपया किमान एक Time Interval चेकबॉक्स निवडा.")
+    else:
+        symbols = normalize_nse_symbols(raw_symbols)
+        active_tfs = [tf for tf in time_intervals if tf in ALL_TF_KEYS]
+        active_types = zone_types or ["RBR", "DBR", "RBD", "DBD"]
+        active_validations = list(dict.fromkeys((validation_types or []) + ["Freshness"]))
+        total = max(1, len(symbols) * len(active_tfs))
+        bar, done = st.progress(0), 0
+        all_rows, cache = [], {}
+        stats = {"raw": 0, "untested": 0, "impulse": 0, "near": 0}
+
+        for tf in active_tfs:
+            for sym in symbols:
+                rows, df = scan_symbol_timeframe(
+                    symbol=sym,
+                    timeframe=tf,
+                    scan_days=int(scan_period_days),
+                    max_base_candles=int(max_base_candles),
+                    max_distance_pct=float(max_distance_pct),
+                    zone_statuses=["Untested"],
+                    zone_types=active_types,
+                    validation_types=active_validations,
+                    exclude_price_touch=exclude_price_touch,
+                    touch_buffer_pct=float(touch_buffer_pct),
+                )
+                filtered = []
+                for r in rows:
+                    stats["raw"] += 1
+                    if r.get("Test Status") != "Untested":
+                        continue
+                    stats["untested"] += 1
+                    if r.get("Zone Type") not in active_types:
+                        continue
+                    if not passes_impulse_rules(df, r, int(max_base_candles), strict=strict_impulse_filter):
+                        continue
+                    stats["impulse"] += 1
+                    dist_abs = abs(float(r.get("Zone Distance %", 0.0)))
+                    if dist_abs > float(max_distance_pct):
+                        continue
+                    stats["near"] += 1
+                    filtered.append(r)
+                if filtered:
+                    all_rows.extend(filtered)
+                    cache[(sym, tf)] = df
+                done += 1
+                bar.progress(min(done / total, 1.0))
+
+        st.session_state["sd_rows"] = all_rows
+        st.session_state["sd_cache"] = cache
+        st.session_state["sd_stats"] = stats
+
+stats = st.session_state.get("sd_stats")
+if stats:
+    st.caption(
+        f"Debug -> Raw: {stats['raw']} | Untested: {stats['untested']} | "
+        f"Impulse: {stats['impulse']} | Near Price: {stats['near']}"
+    )
+
+rows = st.session_state.get("sd_rows", [])
+cache = st.session_state.get("sd_cache", {})
+
+if rows:
+    out_df = pd.DataFrame(rows)
+    out_df = out_df[out_df["Test Status"] == "Untested"].copy()
+    out_df["_abs_dist"] = out_df["Zone Distance %"].abs()
+    out_df["_parsed_date"] = pd.to_datetime(
+        out_df.get("Zone Date", pd.Series("", index=out_df.index)).astype(str).str.replace(" IST", "", regex=False),
+        errors="coerce",
+    )
+    out_df = out_df.sort_values(["_abs_dist", "_parsed_date"], ascending=[True, True], na_position="last")
+    out_df["w (Pts)"] = (out_df["Entry Price"] - out_df["Stop Loss"]).abs().round(2)
+    display_df = out_df.drop(columns=["Symbol", "_abs_dist", "_parsed_date"], errors="ignore")
+    st.dataframe(display_df, use_container_width=True)
+
+    if include_chart and not out_df.empty:
+        pick = st.selectbox(
+        
