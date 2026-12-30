@@ -728,5 +728,50 @@
     "NSE:TITAN|5 Minutes|Supply|DBD|2026-12-24 09:45",
     "NSE:TITAN|5 Minutes|Supply|DBD|2026-12-24 10:15",
     "NSE:TITAN|60 Minutes|Supply|DBD|2026-12-17 09:15"
-  ]
+  ],
+  "COALINDIA.NS|5m|RBD|2026-12-03 09:25 IST|394.75|394.02": {
+    "sent_at": "2026-12-30 12:04 IST",
+    "ticker": "COALINDIA",
+    "timeframe": "5m",
+    "zone_type": "RBD",
+    "entry": 394.75,
+    "stop_loss": 395.45,
+    "leg_out_mid": 394.02
+  },
+  "TITAN.NS|5m|DBD|2026-12-24 09:40 IST|4842.8|4838.8": {
+    "sent_at": "2026-12-30 12:04 IST",
+    "ticker": "TITAN",
+    "timeframe": "5m",
+    "zone_type": "DBD",
+    "entry": 4842.8,
+    "stop_loss": 4851.0,
+    "leg_out_mid": 4838.8
+  },
+  "BAJAJHLDNG.NS|5m|RBD|2026-12-30 10:55 IST|11705.0|11701.5": {
+    "sent_at": "2026-12-30 12:04 IST",
+    "ticker": "BAJAJHLDNG",
+    "timeframe": "5m",
+    "zone_type": "RBD",
+    "entry": 11705.0,
+    "stop_loss": 11728.0,
+    "leg_out_mid": 11701.5
+  },
+  "NTPC.NS|15m|DBD|2026-12-08 09:30 IST|325.3|324.25": {
+    "sent_at": "2026-12-30 12:04 IST",
+    "ticker": "NTPC",
+    "timeframe": "15m",
+    "zone_type": "DBD",
+    "entry": 325.3,
+    "stop_loss": 326.3,
+    "leg_out_mid": 324.25
+  },
+  "WIPRO.NS|15m|DBD|2026-12-24 09:30 IST|185.2|184.91": {
+    "sent_at": "2026-12-30 12:04 IST",
+    "ticker": "WIPRO",
+    "timeframe": "15m",
+    "zone_type": "DBD",
+    "entry": 185.2,
+    "stop_loss": 185.79,
+    "leg_out_mid": 184.91
+  }
 }
