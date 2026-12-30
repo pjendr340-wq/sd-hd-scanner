@@ -800,5 +800,14 @@
     "entry": 297.35,
     "stop_loss": 298.3,
     "leg_out_mid": 295.98
+  },
+  "DLF.NS|5m|DBD|2026-12-30 13:30 IST|778.05|776.6": {
+    "sent_at": "2026-12-30 14:05 IST",
+    "ticker": "DLF",
+    "timeframe": "5m",
+    "zone_type": "DBD",
+    "entry": 778.05,
+    "stop_loss": 779.35,
+    "leg_out_mid": 776.6
   }
 }
