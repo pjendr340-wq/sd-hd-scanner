@@ -142,7 +142,8 @@ def passes_impulse_rules(df: pd.DataFrame, row: dict, max_base: int, strict: boo
     return False
 
 
-.Series, df_plot: pd.DataFrame, bars: int = 60, height: int = 460) -> go.Figure:
+ 
+Series, df_plot: pd.DataFrame, bars: int = 60, height: int = 460) -> go.Figure:
     tail = df_plot.tail(max(12, int(bars))).copy()
     labels = tail.index.strftime("%d %b %H:%M").tolist()
     n_bars = len(labels)
@@ -346,4 +347,4 @@ if rows:
 
     if include_chart and not out_df.empty:
         pick = st.selectbox(
-        
+       
