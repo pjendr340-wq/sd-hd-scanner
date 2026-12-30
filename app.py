@@ -345,6 +345,4 @@ if rows:
     display_df = out_df.drop(columns=["Symbol", "_abs_dist", "_parsed_date"], errors="ignore")
     st.dataframe(display_df, use_container_width=True)
 
-    if include_chart and not out_df.empty:
-        pick = st.selectbox(
-       
+    
