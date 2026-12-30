@@ -345,5 +345,28 @@ if rows:
     display_df = out_df.drop(columns=["Symbol", "_abs_dist", "_parsed_date"], errors="ignore")
     st.dataframe(display_df, use_container_width=True)
 
-    
+    if include_chart and not out_df.empty:
+        pick = st.selectbox(
+            "चार्ट पाहण्यासाठी Zone निवडा",
+            options=list(out_df.index),
+            format_func=lambda i: (
+                f"{out_df.loc[i, 'Ticker']} | {out_df.loc[i, 'Time Frame']} | "
+                f"{out_df.loc[i, 'Zone Type']} | dist {float(out_df.loc[i, 'Zone Distance %']):.2f}% | "
+                f"w {zone_width_pts(out_df.loc[i]):.2f} | Entry {out_df.loc[i, 'Entry Price']} | SL {out_df.loc[i, 'Stop Loss']}"
+            ),
+        )
+        sel = out_df.loc[pick]
+        df_plot = cache.get((sel["Symbol"], sel["Time Frame"]))
+        if df_plot is not None and not df_plot.empty:
+            fig = build_zone_figure(sel, df_plot, bars=int(chart_bars), height=480)
+            st.plotly_chart(fig, use_container_width=True)
+
+    st.download_button(
+        "Download CSV",
+        display_df.to_csv(index=False).encode("utf-8"),
+        "untested_zones.csv",
+        "text/csv",
+    )
+else:
+    st.caption("Scan Now दाबल्यावर फक्त Untested 4-Pattern zones येथे दिसतील.")
        
