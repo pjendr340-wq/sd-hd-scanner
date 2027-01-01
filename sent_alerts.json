@@ -52,5 +52,14 @@
     "entry": 297.35,
     "stop_loss": 298.3,
     "leg_out_mid": 295.98
+  },
+  "INFY.NS|5m|DBD|2027-01-01 13:40 IST|1077.9|1075.45|MID50": {
+    "sent_at": "2027-01-01 14:59 IST",
+    "ticker": "INFY",
+    "timeframe": "5m",
+    "zone_type": "DBD",
+    "entry": 1077.9,
+    "stop_loss": 1078.8,
+    "leg_out_mid": 1075.45
   }
 }
