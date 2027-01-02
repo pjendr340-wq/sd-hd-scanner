@@ -24,7 +24,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install numpy pandas requests yfinance
+        run: pip install numpy pandas requests yfinance plotly streamlit
 
       - name: Run alert scanner
         env:
